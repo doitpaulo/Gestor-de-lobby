@@ -128,7 +128,7 @@ const loadLocalCache = (): WorkspaceCachePayload | null => {
   }
 };
 
-const saveLocalCache = () => {
+const saveLocalCache = (requirePersistence = false) => {
   try {
     const payload: WorkspaceCachePayload = {
       tasks: inMemoryTasks,
@@ -144,6 +144,7 @@ const saveLocalCache = () => {
     };
     localStorage.setItem(WORKSPACE_CACHE_KEY, JSON.stringify(payload));
   } catch (e) {
+    if (requirePersistence) throw e;
     console.warn('Could not save workspace cache:', e);
   }
 };
@@ -661,6 +662,42 @@ export const StorageService = {
         type: normalizeTaskType(t.type)
       }));
     saveLocalCache();
+  },
+
+  saveTask: async (task: Task, workspaceUid: string, previousId?: string, localOnly = false): Promise<Task[]> => {
+    if (StorageService.isTaskDeleted(task.id)) {
+      throw new Error('Cannot save a deleted task');
+    }
+    const normalizedTask = {
+      ...task,
+      status: normalizeStatus(task.status),
+      type: normalizeTaskType(task.type)
+    };
+    if (!localOnly) {
+      await FirebaseService.saveTask(normalizedTask, workspaceUid, previousId);
+    }
+    const updatedId = task.id.trim().toLowerCase();
+    const originalId = previousId?.trim().toLowerCase() ?? updatedId;
+    const previousTasks = inMemoryTasks;
+    const tasks = StorageService.getTasks();
+    const index = tasks.findIndex(t => {
+      const id = t.id.trim().toLowerCase();
+      return id === originalId || id === updatedId;
+    });
+    if (index < 0) {
+      tasks.push(normalizedTask);
+    } else {
+      tasks[index] = normalizedTask;
+    }
+    inMemoryTasks = tasks;
+    try {
+      saveLocalCache(localOnly);
+    } catch (error) {
+      inMemoryTasks = previousTasks;
+      throw error;
+    }
+    BackupService.triggerAutoBackup("Alteração em Demandas / Tarefas");
+    return StorageService.getTasks();
   },
 
   saveTasks: (tasks: Task[], reconcileWithFirestore: boolean = false) => {

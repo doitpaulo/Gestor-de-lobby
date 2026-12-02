@@ -492,18 +492,23 @@ export const FirebaseService = {
   },
 
   // Save/Update a single task directly in Firestore
-  saveTask: async (task: Task, userId?: string) => {
-    if (isGuestUserId(userId)) return;
-    try {
-      const docRef = FirebaseService.getTargetDoc('tasks', task.id, userId);
-      const data = cleanForFirestore({
-        ...task,
-        updatedAt: new Date().toISOString()
-      });
-      await setDoc(docRef, data, { merge: true });
-    } catch (error) {
-      console.warn('Error saving task to Firestore:', error);
+  saveTask: async (task: Task, workspaceUid: string, previousId?: string) => {
+    if (!auth.currentUser) {
+      throw new Error('Firebase session unavailable');
     }
+    const docRef = FirebaseService.getTargetDoc('tasks', task.id, workspaceUid);
+    const data = cleanForFirestore({ ...task, updatedAt: new Date().toISOString() });
+    const previousRef = previousId
+      ? FirebaseService.getTargetDoc('tasks', previousId, workspaceUid)
+      : docRef;
+    if (previousRef.path !== docRef.path) {
+      const batch = writeBatch(db);
+      batch.set(docRef, data, { merge: true });
+      batch.delete(previousRef);
+      await batch.commit();
+      return;
+    }
+    await setDoc(docRef, data, { merge: true });
   },
 
   // Batch save multiple tasks directly in Firestore

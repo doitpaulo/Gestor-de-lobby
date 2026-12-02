@@ -9947,7 +9947,10 @@ const TaskModal = ({ task, developers, allTasks, onClose, onSave, onDelete, work
         return Object.keys(errs).length === 0;
     };
 
-    const handleSaveTask = () => {
+    const [isSavingTask, setIsSavingTask] = useState(false);
+    const savingTask = useRef(false);
+    const handleSaveTask = async () => {
+        if (savingTask.current) return;
         if (duplicateTask) {
             setFormErrors(prev => ({
                 ...prev,
@@ -9958,11 +9961,18 @@ const TaskModal = ({ task, developers, allTasks, onClose, onSave, onDelete, work
         if (!validateTaskForm()) {
             return;
         }
-        onSave({
-            ...formData,
-            id: (formData.id || '').trim(),
-            summary: (formData.summary || '').trim()
-        });
+        savingTask.current = true;
+        setIsSavingTask(true);
+        try {
+            await onSave({
+                ...formData,
+                id: (formData.id || '').trim(),
+                summary: (formData.summary || '').trim()
+            });
+        } finally {
+            savingTask.current = false;
+            setIsSavingTask(false);
+        }
     };
     
     const handleAddSubTask = () => {
@@ -10039,7 +10049,7 @@ const TaskModal = ({ task, developers, allTasks, onClose, onSave, onDelete, work
             <div className="bg-slate-900 rounded-2xl border border-slate-700 w-full max-w-2xl shadow-2xl shadow-black/60 flex flex-col max-h-[92vh] animate-fade-in">
                 <div className="p-4 sm:p-5 border-b border-slate-800 flex justify-between items-center bg-slate-900/90 rounded-t-2xl">
                     <h3 className="text-lg sm:text-xl font-bold text-white tracking-tight">{isNewTask ? 'Nova Demanda' : 'Editar Demanda'}</h3>
-                    <button onClick={onClose} className="text-slate-400 hover:text-white transition-colors p-1.5 rounded-lg hover:bg-slate-800 cursor-pointer">✕</button>
+                    <button onClick={onClose} disabled={isSavingTask} className="text-slate-400 hover:text-white transition-colors p-1.5 rounded-lg hover:bg-slate-800 cursor-pointer">✕</button>
                 </div>
                 
                 <div className="p-4 sm:p-6 overflow-y-auto space-y-5 custom-scrollbar">
@@ -10843,19 +10853,22 @@ const TaskModal = ({ task, developers, allTasks, onClose, onSave, onDelete, work
     </div>
 )}
 </div>
+{Object.keys(formErrors).length > 0 && (
+    <p role="alert" className="px-5 pb-3 text-sm text-rose-400">{Object.values(formErrors)[0]}</p>
+)}
 <div className="p-4 sm:p-5 border-t border-slate-800/90 flex justify-between bg-dark-900/90 rounded-b-2xl">
     {canDelete && (
-        <Button variant="danger" onClick={() => onDelete(formData.id)}>
+        <Button variant="danger" onClick={() => onDelete(formData.id)} disabled={isSavingTask}>
             Excluir
         </Button>
     )}
     <div className="flex gap-2.5 ml-auto">
-        <Button variant="secondary" onClick={onClose}>
+        <Button variant="secondary" onClick={onClose} disabled={isSavingTask}>
             Cancelar
         </Button>
         {canEdit && (
-            <Button onClick={handleSaveTask}>
-                Salvar Alterações
+            <Button onClick={handleSaveTask} disabled={isSavingTask}>
+                {isSavingTask ? 'Salvando…' : 'Salvar Alterações'}
             </Button>
         )}
     </div>
@@ -12386,7 +12399,7 @@ export default function App() {
     };
   };
   const handleCreateTask = () => setEditingTask({ id: '', type: 'Incidente', summary: '', description: '', priority: '3 - Moderada', status: 'Novo', assignee: null, estimatedTime: '', actualTime: '', startDate: '', endDate: '', projectPath: '', automationName: '', managementArea: '', fteValue: undefined, createdAt: '', requester: user?.name || 'Manual', projectData: { currentPhaseId: '1', phaseStatus: 'Não Iniciado', completedActivities: [] }, blocker: '', hasCost: false, dispatchCount: undefined, costValue: undefined });
-  const handleTaskUpdate = (updatedTask: Task) => { 
+  const handleTaskUpdate = async (updatedTask: Task) => {
     if (!user) return; 
     const cleanId = (updatedTask.id || '').trim();
     if (!cleanId) { 
@@ -12462,7 +12475,9 @@ export default function App() {
         finalTask.endDate = new Date().toISOString().split('T')[0];
     }
 
-    const workspaceUid = user.workspaceOwnerUid || NEXUS_OWNER_UID;
+    const workspaceUid = user.workspaceOwnerUid || (isOwnerUser(user) ? NEXUS_OWNER_UID : user.id);
+    const isLocalGuest = user.id.startsWith('guest-');
+    let robotToCreate: Robot | undefined;
 
     if (!isCreating) { 
         const oldTask = tasks.find(t => t.id.trim().toLowerCase() === oldId.toLowerCase()) || tasks.find(t => t.id.trim().toLowerCase() === cleanId.toLowerCase()); 
@@ -12477,51 +12492,39 @@ export default function App() {
             if (isAutomation && isDone && wasNotDone) { 
                 const robotName = finalTask.automationName || finalTask.summary; 
                 if (!robots.some(r => r.name.toLowerCase() === robotName.toLowerCase()) && robotName) { 
-                    const newRobot: Robot = { id: `rpa-auto-${Date.now()}`, name: robotName, area: finalTask.managementArea || 'N/A', developer: finalTask.assignee || 'N/A', folder: finalTask.projectPath || 'N/A', owners: finalTask.requester || 'N/A', status: 'ATIVO', ticketNumber: finalTask.id, fte: finalTask.fteValue || 0 }; 
-                    const updatedRobots = [...robots, newRobot]; 
-                    setRobots(updatedRobots); 
-                    StorageService.saveRobots(updatedRobots); 
+                    robotToCreate = { id: `rpa-auto-${Date.now()}`, name: robotName, area: finalTask.managementArea || 'N/A', developer: finalTask.assignee || 'N/A', folder: finalTask.projectPath || 'N/A', owners: finalTask.requester || 'N/A', status: 'ATIVO', ticketNumber: finalTask.id, fte: finalTask.fteValue || 0 };
                     finalTask.history = [...(finalTask.history || []), { id: Math.random().toString(36).substr(2, 9), date: new Date().toISOString(), user: 'Sistema', action: `Robô '${robotName}' cadastrado automaticamente na base RPA.` }]; 
                 } 
             } 
         } 
-        
-        // If ID changed during edit, clean up the old doc in Firestore
-        if (isAdmin && oldId && oldId.toLowerCase() !== cleanId.toLowerCase()) {
-            FirebaseService.deleteTask(oldId, workspaceUid).catch(e => console.warn('Delete old taskId in rename:', e));
-        }
-
-        const newTasks = tasks.map(t => 
-            (t.id.trim().toLowerCase() === oldId.toLowerCase() || t.id.trim().toLowerCase() === cleanId.toLowerCase()) ? finalTask : t
-        ); 
-        setTasks(newTasks); 
-        if (isAdmin) {
-            StorageService.saveTasks(newTasks); 
-        } else {
-            StorageService.setTasksInMemory(newTasks);
-            FirebaseService.saveTask(finalTask, workspaceUid).catch(e => {
-                showToast('error', `Erro ao salvar alteração da demanda: ${e?.message || 'permissão negada'}`);
-            });
-        }
     } else { 
         finalTask.createdAt = new Date().toISOString();
         finalTask.history = [{ id: Math.random().toString(36).substr(2, 9), date: new Date().toISOString(), user: user.name, action: 'Tarefa criada manualmente' }]; 
-        const newTasks = [...tasks, finalTask]; 
-        setTasks(newTasks); 
-        if (isAdmin) {
-            StorageService.saveTasks(newTasks); 
-        } else {
-            StorageService.setTasksInMemory(newTasks);
-            FirebaseService.saveTask(finalTask, workspaceUid).catch(e => {
-                showToast('error', `Erro ao criar demanda: ${e?.message || 'permissão negada'}`);
-            });
-        }
     } 
 
-    setEditingTask(null);
+    try {
+        const savedTasks = await StorageService.saveTask(finalTask, workspaceUid, oldId || undefined, isLocalGuest);
+        setTasks(savedTasks);
+    } catch (error) {
+        console.error('Erro ao salvar demanda:', error);
+        const code = (error as { code?: string })?.code;
+        const message = code === 'permission-denied'
+            ? 'Sua conta não tem permissão para gravar esta alteração.'
+            : 'Não foi possível gravar a demanda. Tente novamente.';
+        showToast('error', message, 'Erro ao salvar demanda');
+        return;
+    }
+
+    setEditingTask(currentTask => currentTask === editingTask ? null : currentTask);
+
+    if (robotToCreate) {
+        const updatedRobots = [...StorageService.getRobots(), robotToCreate];
+        setRobots(updatedRobots);
+        StorageService.saveRobots(updatedRobots);
+    }
 
     // Sync with sprints
-    const { newSprints, changed } = syncTaskWithSprints(finalTask, sprints);
+    const { newSprints, changed } = syncTaskWithSprints(finalTask, StorageService.getSprints());
     if (changed) {
         setSprints(newSprints);
         StorageService.saveSprints(newSprints);
@@ -12588,7 +12591,6 @@ export default function App() {
         }
     }
 
-    setEditingTask(null); 
   };
   const handleTaskDelete = async (id: string) => { 
     if (window.confirm("Tem certeza que deseja excluir esta demanda definitivamente?")) { 
