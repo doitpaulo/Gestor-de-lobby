@@ -685,6 +685,26 @@ const FilterBar = ({ filters, setFilters, devs, sprints, extraActions, className
   )
 };
 
+const normalizeTaskHistory = (history: unknown): HistoryEntry[] => {
+    if (typeof history === 'string') {
+        try {
+            history = JSON.parse(history);
+        } catch {
+            return [];
+        }
+    }
+    if (!history || typeof history !== 'object') return [];
+
+    const candidates = Array.isArray(history)
+        ? history
+        : 'action' in history ? [history] : Object.values(history);
+    return candidates.filter((entry): entry is HistoryEntry =>
+        entry !== null && typeof entry === 'object' &&
+        typeof entry.id === 'string' && typeof entry.date === 'string' &&
+        typeof entry.user === 'string' && typeof entry.action === 'string'
+    );
+};
+
 const detectChanges = (original: Task, updated: Task, user: User): HistoryEntry[] => {
     const changes: HistoryEntry[] = [];
     const timestamp = new Date().toISOString();
@@ -9564,6 +9584,7 @@ const TaskModal = ({ task, developers, allTasks, onClose, onSave, onDelete, work
     const [isSyncing, setIsSyncing] = useState(false);
     const [syncLog, setSyncLog] = useState<string[]>([]);
     const [syncError, setSyncError] = useState<string | null>(null);
+    const taskHistory = normalizeTaskHistory(formData.history);
 
     const handleDevOpsSync = async () => {
         const config = StorageService.getDevOpsConfig();
@@ -9759,7 +9780,7 @@ const TaskModal = ({ task, developers, allTasks, onClose, onSave, onDelete, work
             setFormData(prev => ({
                 ...prev,
                 history: [
-                    ...(prev.history || []),
+                    ...normalizeTaskHistory(prev.history),
                     {
                         id: Math.random().toString(36).substr(2, 9),
                         date: new Date().toISOString(),
@@ -10834,13 +10855,13 @@ const TaskModal = ({ task, developers, allTasks, onClose, onSave, onDelete, work
         </div>
     </div>
 )}
-{formData.history && formData.history.length > 0 && (
+{taskHistory.length > 0 && (
     <div className="mt-6 border-t border-slate-800/80 pt-4">
         <h4 className="text-sm font-bold text-white mb-3 flex items-center gap-2">
             <IconClock className="w-4 h-4 text-indigo-400" /> Histórico de Alterações
         </h4>
         <div className="space-y-2 max-h-48 overflow-y-auto custom-scrollbar pr-2">
-            {formData.history.slice().reverse().map((entry: HistoryEntry) => (
+            {taskHistory.reverse().map(entry => (
                 <div key={entry.id} className="text-xs bg-dark-900/60 p-3 rounded-xl border border-slate-800/60 hover:border-slate-750 transition-colors">
                     <div className="flex justify-between text-slate-500 mb-1">
                         <span className="font-mono">{new Date(entry.date).toLocaleString()}</span>
@@ -12483,7 +12504,9 @@ export default function App() {
         const oldTask = tasks.find(t => t.id.trim().toLowerCase() === oldId.toLowerCase()) || tasks.find(t => t.id.trim().toLowerCase() === cleanId.toLowerCase()); 
         if (oldTask) { 
             const history = detectChanges(oldTask, finalTask, user); 
-            if (history.length > 0) finalTask.history = [...(oldTask.history || []), ...history]; 
+            if (history.length > 0 || oldTask.history !== undefined) {
+                finalTask.history = [...normalizeTaskHistory(oldTask.history), ...history];
+            }
             
             const isAutomation = finalTask.type === 'Nova Automação'; 
             const isDone = isCompletedStatus(finalTask.status); 
