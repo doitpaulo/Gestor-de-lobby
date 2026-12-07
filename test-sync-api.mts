@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PowerBIService, sanitizeSyncTask, sanitizeTask } from './services/powerbiService.ts';
 import firebaseConfig from './firebase-applet-config.json' with { type: 'json' };
-import { validSyncReadKey, syncSourceErrorCode } from './services/syncAuth.ts';
+import { validSyncReadKey, syncSourceErrorCode } from './services/syncAuth.js';
 
 test('Diagnóstico só retorna códigos conhecidos, sem mensagens ou segredos', () => {
   assert.equal(syncSourceErrorCode(new Error('Documento Firestore fora do escopo permitido.')), 'SYNC_FIRESTORE_SCOPE_MISMATCH');

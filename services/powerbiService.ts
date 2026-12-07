@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { validSyncReadKey } from "./syncAuth.ts";
+import { validSyncReadKey } from "./syncAuth.js";
 import firebaseConfig from "../firebase-applet-config.json" with { type: "json" };
 
 // ---------------------------------------------------------------------------
