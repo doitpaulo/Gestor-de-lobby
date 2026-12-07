@@ -3,7 +3,7 @@ import fs from "fs";
 import path from "path";
 import { PowerBIService } from "../services/powerbiService.js";
 import { powerBiBasicKey } from "../services/powerbiAuth.js";
-import { validSyncReadKey } from "../services/syncAuth.js";
+import { validSyncReadKey, syncSourceErrorCode } from "../services/syncAuth.js";
 
 let adminProvisioningServicePromise:
   | Promise<(typeof import("../services/adminProvisioningService.js"))["AdminProvisioningService"]>
@@ -2363,7 +2363,7 @@ router.get("/sync/snapshot", async (req: express.Request, res: express.Response)
   } catch (err: any) {
     res.status(err.status || 503).json({ error: "Consulta do Sync indisponível. Confira a chave e a configuração da fonte no servidor.",
       code: err.status === 401 ? "UNAUTHORIZED" :
-        (typeof err.code === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(err.code) ? err.code : "SYNC_SOURCE_UNAVAILABLE") });
+        syncSourceErrorCode(err) });
   }
 });
 router.get("/powerbi/extract", handlePowerBiExtraction);

@@ -2,7 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PowerBIService, sanitizeSyncTask, sanitizeTask } from './services/powerbiService.ts';
 import firebaseConfig from './firebase-applet-config.json' with { type: 'json' };
-import { validSyncReadKey } from './services/syncAuth.ts';
+import { validSyncReadKey, syncSourceErrorCode } from './services/syncAuth.ts';
+
+test('Diagnóstico só retorna códigos conhecidos, sem mensagens ou segredos', () => {
+  assert.equal(syncSourceErrorCode(new Error('Documento Firestore fora do escopo permitido.')), 'SYNC_FIRESTORE_SCOPE_MISMATCH');
+  assert.equal(syncSourceErrorCode(new Error('SECRET-private-data')), 'SYNC_SOURCE_UNAVAILABLE');
+  assert.equal(syncSourceErrorCode({code:'invalid-secret-value',message:'private'}), 'SYNC_SOURCE_UNAVAILABLE');
+});
 
 test('Chave exclusiva de leitura exige segredo forte e comparação exata', () => {
   const key = 'sync-test-'.repeat(5);
