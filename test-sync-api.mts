@@ -36,6 +36,8 @@ test('Sync inclui somente os campos necessários e preserva o contrato Power BI'
 test('Fonte atual, paginação completa, autenticação e falhas sem dados antigos', async () => {
   const oldEnv = { key: process.env.POWERBI_API_KEY, uid: process.env.POWERBI_OWNER_UID, refresh: process.env.FIREBASE_REFRESH_TOKEN };
   const oldExchange = PowerBIService.exchangeRefreshTokenForIdToken;
+  const oldSyncKey = process.env.NEXUS_SYNC_API_KEY;
+  delete process.env.NEXUS_SYNC_API_KEY;
   process.env.POWERBI_API_KEY = 'x'.repeat(40);
   process.env.POWERBI_OWNER_UID = 'test-owner';
   process.env.FIREBASE_REFRESH_TOKEN = 'test-refresh';
@@ -69,11 +71,21 @@ test('Fonte atual, paginação completa, autenticação e falhas sem dados antig
     assert.equal(data.metadata.complete, true);
     assert.equal(data.data.tasks[100].projectData.phaseStatus, 'Backlog Dev');
     assert.equal(data.data.workflow[0].name, 'Backlog');
+    // A chave exclusiva não pode depender do tamanho/configuração da chave Power BI.
+    process.env.NEXUS_SYNC_API_KEY = 'rpa-key-'.repeat(6);
+    process.env.POWERBI_API_KEY = 'legacy-short';
+    const independent = await PowerBIService.getLivePowerBIData('rpa-key-'.repeat(6), true);
+    assert.equal(independent.count, 101);
+    await assert.rejects(PowerBIService.getLivePowerBIData('legacy-short', true), (err: any)=>err.status===401);
+    await assert.rejects(PowerBIService.getLivePowerBIData('legacy-short', false), (err: any)=>err.status===503);
+    delete process.env.NEXUS_SYNC_API_KEY;
+    process.env.POWERBI_API_KEY = 'x'.repeat(40);
     PowerBIService.__setMockFirestoreFetch(async () => ({ok:false,status:403}));
     await assert.rejects(PowerBIService.getLivePowerBIData('x'.repeat(40), true));
   } finally {
     PowerBIService.exchangeRefreshTokenForIdToken = oldExchange;
     PowerBIService.__setMockFirestoreFetch(null);
+    if (oldSyncKey === undefined) delete process.env.NEXUS_SYNC_API_KEY; else process.env.NEXUS_SYNC_API_KEY = oldSyncKey;
     for (const [name,value] of Object.entries({POWERBI_API_KEY:oldEnv.key,POWERBI_OWNER_UID:oldEnv.uid,FIREBASE_REFRESH_TOKEN:oldEnv.refresh})) {
       if (value === undefined) delete process.env[name]; else process.env[name] = value;
     }

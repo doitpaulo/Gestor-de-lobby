@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { validSyncReadKey } from "./syncAuth.ts";
 import firebaseConfig from "../firebase-applet-config.json" with { type: "json" };
 
 // ---------------------------------------------------------------------------
@@ -779,7 +780,10 @@ export const PowerBIService = {
    */
   getLivePowerBIData: async (providedKey: string, syncProfile = false): Promise<any> => {
     // 1. Validate API Key
-    const authCheck = PowerBIService.validateApiKey(providedKey);
+    const syncKey = syncProfile ? (process.env.NEXUS_SYNC_API_KEY || "").trim() : "";
+    const authCheck = syncKey
+      ? { valid: validSyncReadKey(providedKey, syncKey), status: 401, error: "Chave de leitura do Sync inválida." }
+      : PowerBIService.validateApiKey(providedKey);
     if (!authCheck.valid) {
       const err: any = new Error(authCheck.error || "Acesso negado.");
       err.status = authCheck.status || 401;
@@ -793,6 +797,7 @@ export const PowerBIService = {
         "Configuração do servidor incompleta. A variável POWERBI_OWNER_UID não foi definida pelo administrador."
       );
       err.status = 503;
+      err.code = "CONFIG_MISSING_OWNER_UID";
       throw err;
     }
 
