@@ -2358,8 +2358,7 @@ router.get("/sync/snapshot", async (req: express.Request, res: express.Response)
       return;
     }
     // The dedicated key only authorizes this read-only export, never AI writes.
-    const sourceKey = syncKey ? PowerBIService.getConfig().apiKey : key;
-    res.json(await PowerBIService.getLivePowerBIData(sourceKey, true));
+    res.json(await PowerBIService.getLivePowerBIData(key, true));
   } catch (err: any) {
     res.status(err.status || 503).json({ error: "Consulta do Sync indisponível. Confira a chave e a configuração da fonte no servidor.",
       code: err.status === 401 ? "UNAUTHORIZED" :
