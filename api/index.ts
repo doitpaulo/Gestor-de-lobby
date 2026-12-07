@@ -3,6 +3,7 @@ import fs from "fs";
 import path from "path";
 import { PowerBIService } from "../services/powerbiService.js";
 import { powerBiBasicKey } from "../services/powerbiAuth.js";
+import { validSyncReadKey } from "../services/syncAuth.js";
 
 let adminProvisioningServicePromise:
   | Promise<(typeof import("../services/adminProvisioningService.js"))["AdminProvisioningService"]>
@@ -2351,7 +2352,14 @@ router.get("/sync/snapshot", async (req: express.Request, res: express.Response)
   const key = String(req.headers["x-nexus-api-key"] || req.headers["x-api-key"] ||
     (/^Bearer\s+/i.test(auth) ? auth.replace(/^Bearer\s+/i, "").trim() : ""));
   try {
-    res.json(await PowerBIService.getLivePowerBIData(key, true));
+    const syncKey = (process.env.NEXUS_SYNC_API_KEY || "").trim();
+    if (syncKey && !validSyncReadKey(key, syncKey)) {
+      res.status(401).json({ error: "Chave de leitura do Sync inválida ou ausente.", code: "UNAUTHORIZED" });
+      return;
+    }
+    // The dedicated key only authorizes this read-only export, never AI writes.
+    const sourceKey = syncKey ? PowerBIService.getConfig().apiKey : key;
+    res.json(await PowerBIService.getLivePowerBIData(sourceKey, true));
   } catch (err: any) {
     res.status(err.status || 503).json({ error: "Consulta do Sync indisponível. Confira a chave e a configuração da fonte no servidor.",
       code: err.status === 401 ? "UNAUTHORIZED" : "SYNC_SOURCE_UNAVAILABLE" });
