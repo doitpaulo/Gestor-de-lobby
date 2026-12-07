@@ -2,6 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PowerBIService, sanitizeSyncTask, sanitizeTask } from './services/powerbiService.ts';
 import firebaseConfig from './firebase-applet-config.json' with { type: 'json' };
+import { validSyncReadKey } from './services/syncAuth.ts';
+
+test('Chave exclusiva de leitura exige segredo forte e comparação exata', () => {
+  const key = 'sync-test-'.repeat(5);
+  assert.equal(validSyncReadKey(key, key), true);
+  assert.equal(validSyncReadKey('', key), false);
+  assert.equal(validSyncReadKey('other', key), false);
+  assert.equal(validSyncReadKey('x'.repeat(key.length), key), false);
+  assert.equal(validSyncReadKey('short', 'short'), false);
+});
 
 test('Sync inclui somente os campos necessários e preserva o contrato Power BI', () => {
   const task = { id: 'RITM1', summary: 'Texto completo', managementArea: 'Financeiro',

@@ -2,7 +2,7 @@
 
 `GET /api/sync/snapshot` retorna um snapshot atual das tarefas do workspace no Firestore, com fase, bloqueios, datas, responsáveis e transições do histórico. Não há POST, PATCH ou DELETE nessa rota.
 
-Autenticação: cabeçalho `X-Nexus-API-Key` com a chave de leitura já configurada em `POWERBI_API_KEY`. Também aceita `X-API-Key` ou `Authorization: Bearer`. Chaves na URL não são aceitas nessa rota. A chave não deve ser adicionada ao Git nem ao PowerPoint.
+Autenticação: cabeçalho `X-Nexus-API-Key` com a chave exclusiva configurada em `NEXUS_SYNC_API_KEY` (mínimo de 32 caracteres). Também aceita `X-API-Key` ou `Authorization: Bearer`. Essa chave só habilita a exportação de leitura do Sync, sem acesso às rotas de escrita de agentes ou à API Power BI. Quando a variável exclusiva não existe, mantém compatibilidade com `POWERBI_API_KEY`. Chaves na URL não são aceitas nessa rota. A chave não deve ser adicionada ao Git nem ao PowerPoint.
 
 Pré-requisitos de produção: manter `POWERBI_API_KEY` (mínimo 32 caracteres), `POWERBI_OWNER_UID` e `FIREBASE_REFRESH_TOKEN` nas variáveis secretas do servidor, conforme a integração existente de Power BI. O refresh token é validado contra o UID e projeto e só é utilizado no servidor. A rota não usa o cache de tarefas em disco da API de agentes. Uma credencial revogada exige nova configuração pelo administrador; nunca há fallback para dados antigos.
 
