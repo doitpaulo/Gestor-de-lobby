@@ -2362,7 +2362,8 @@ router.get("/sync/snapshot", async (req: express.Request, res: express.Response)
     res.json(await PowerBIService.getLivePowerBIData(sourceKey, true));
   } catch (err: any) {
     res.status(err.status || 503).json({ error: "Consulta do Sync indisponível. Confira a chave e a configuração da fonte no servidor.",
-      code: err.status === 401 ? "UNAUTHORIZED" : "SYNC_SOURCE_UNAVAILABLE" });
+      code: err.status === 401 ? "UNAUTHORIZED" :
+        (typeof err.code === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(err.code) ? err.code : "SYNC_SOURCE_UNAVAILABLE") });
   }
 });
 router.get("/powerbi/extract", handlePowerBiExtraction);
