@@ -2343,6 +2343,20 @@ const handlePowerBiExtraction = async (req: express.Request, res: express.Respon
 };
 
 router.get("/powerbi-data", handlePowerBiExtraction);
+// Read-only material export. Reuses the existing live source and authentication;
+// never reads the AI agent disk snapshot and never accepts keys in URLs.
+router.get("/sync/snapshot", async (req: express.Request, res: express.Response) => {
+  res.setHeader("Cache-Control", "no-store");
+  const auth = String(req.headers.authorization || "");
+  const key = String(req.headers["x-nexus-api-key"] || req.headers["x-api-key"] ||
+    (/^Bearer\s+/i.test(auth) ? auth.replace(/^Bearer\s+/i, "").trim() : ""));
+  try {
+    res.json(await PowerBIService.getLivePowerBIData(key, true));
+  } catch (err: any) {
+    res.status(err.status || 503).json({ error: "Consulta do Sync indisponível. Confira a chave e a configuração da fonte no servidor.",
+      code: err.status === 401 ? "UNAUTHORIZED" : "SYNC_SOURCE_UNAVAILABLE" });
+  }
+});
 router.get("/powerbi/extract", handlePowerBiExtraction);
 router.get("/extract", handlePowerBiExtraction);
 app.get("/api/powerbi-data", handlePowerBiExtraction);

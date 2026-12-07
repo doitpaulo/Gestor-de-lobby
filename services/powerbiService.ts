@@ -116,6 +116,24 @@ export function sanitizeRobot(doc: any): any {
   };
 }
 
+// Dedicated Sync contract: Power BI's public schema remains unchanged.
+export function sanitizeSyncTask(doc: any): any {
+  const task = sanitizeTask(doc);
+  if (!task) return null;
+  return {
+    id: task.id, type: task.type, summary: task.summary, status: task.status,
+    assignee: task.assignee, managementArea: task.managementArea,
+    startDate: task.startDate, endDate: task.endDate, blocker: task.blocker || "",
+    projectData: {
+      currentPhaseId: String(doc.projectData?.currentPhaseId || ""),
+      phaseStatus: String(doc.projectData?.phaseStatus || "")
+    },
+    history: Array.isArray(doc.history) ? doc.history.map((h: any) => ({
+      date: String(h?.date || ""), action: String(h?.action || "")
+    })) : []
+  };
+}
+
 export function sanitizeDeveloper(doc: any): any {
   if (!doc || typeof doc !== "object") return null;
 
@@ -661,7 +679,8 @@ export const PowerBIService = {
    * Handles full pagination with loop protection and 8-second timeout.
    */
   fetchCollectionLive: async (
-    collectionName: "tasks" | "devs" | "robots", ownerUid: string, authToken: string
+    collectionName: "tasks" | "devs" | "robots", ownerUid: string, authToken: string,
+    syncProfile = false
   ): Promise<any[]> => {
     const projectId = firebaseConfig.projectId;
     const databaseId = firebaseConfig.firestoreDatabaseId || "(default)";
@@ -706,7 +725,7 @@ export const PowerBIService = {
         if (decoded) items.push(decoded);
       }
       if (docs.length < 100) {
-        const sanitize = collectionName === "tasks" ? sanitizeTask : collectionName === "robots" ? sanitizeRobot : sanitizeDeveloper;
+        const sanitize = collectionName === "tasks" ? (syncProfile ? sanitizeSyncTask : sanitizeTask) : collectionName === "robots" ? sanitizeRobot : sanitizeDeveloper;
         return items.map(sanitize).filter(Boolean);
       }
       cursor = docs[docs.length - 1].name;
@@ -758,7 +777,7 @@ export const PowerBIService = {
    * 4. Queries live named Firestore database with pagination & timeouts.
    * 5. Sanitizes fields via strict allowlists and formats response.
    */
-  getLivePowerBIData: async (providedKey: string) => {
+  getLivePowerBIData: async (providedKey: string, syncProfile = false): Promise<any> => {
     // 1. Validate API Key
     const authCheck = PowerBIService.validateApiKey(providedKey);
     if (!authCheck.valid) {
@@ -828,10 +847,34 @@ export const PowerBIService = {
 
     // 4. Live fetch from named Firestore
     const [tasks, devs, robots] = await Promise.all([
-      PowerBIService.fetchCollectionLive("tasks", ownerUid, authToken),
+      PowerBIService.fetchCollectionLive("tasks", ownerUid, authToken, syncProfile),
       PowerBIService.fetchCollectionLive("devs", ownerUid, authToken),
       PowerBIService.fetchCollectionLive("robots", ownerUid, authToken)
     ]);
+
+    if (syncProfile) {
+      const workflowUrl = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId || "(default)"}/documents/users/${encodeURIComponent(ownerUid)}/settings/workflow`;
+      const response = await (mockFirestoreFetch || fetch)(workflowUrl, {
+        headers: { Authorization: `Bearer ${authToken}`, Accept: "application/json" },
+        signal: AbortSignal.timeout(8000)
+      });
+      if (!response.ok) {
+        const err: any = new Error("Não foi possível consultar as fases atuais do workspace. Salve a configuração da esteira no Nexus.");
+        err.status = 503;
+        throw err;
+      }
+      const doc = PowerBIService.decodeFirestoreDocument(await response.json());
+      if (!Array.isArray(doc?.value)) throw new Error("Configuração de fases inválida.");
+      const workflow = doc.value.map((phase: any) => ({
+        id: String(phase.id || ""), name: String(phase.name || "")
+      }));
+      return {
+        generatedAt: new Date().toISOString(),
+        metadata: { endpoint: "/api/sync/snapshot", schemaVersion: 1,
+          source: "firestore-live", mode, sourceReadAt: new Date().toISOString(), complete: true },
+        count: tasks.length, data: { tasks, workflow }
+      };
+    }
 
     // 5. Structure payload (strict allowlists applied)
     return {
