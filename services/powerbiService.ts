@@ -861,10 +861,15 @@ export const PowerBIService = {
       if (!response.ok) {
         const err: any = new Error("Não foi possível consultar as fases atuais do workspace. Salve a configuração da esteira no Nexus.");
         err.status = 503;
+        err.code = response.status === 404 ? "SYNC_WORKFLOW_NOT_SAVED" : "SYNC_WORKFLOW_UNAVAILABLE";
         throw err;
       }
       const doc = PowerBIService.decodeFirestoreDocument(await response.json());
-      if (!Array.isArray(doc?.value)) throw new Error("Configuração de fases inválida.");
+      if (!Array.isArray(doc?.value)) {
+        const err: any = new Error("Configuração de fases inválida.");
+        err.code = "SYNC_WORKFLOW_INVALID";
+        throw err;
+      }
       const workflow = doc.value.map((phase: any) => ({
         id: String(phase.id || ""), name: String(phase.name || "")
       }));
