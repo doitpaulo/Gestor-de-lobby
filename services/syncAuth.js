@@ -1,15 +1,15 @@
 import crypto from "crypto";
 
-export function validSyncReadKey(provided: string, expected: string): boolean {
+export function validSyncReadKey(provided, expected) {
   if (!provided || expected.trim().length < 32) return false;
   const a = Buffer.from(provided.trim());
   const b = Buffer.from(expected.trim());
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-export function syncSourceErrorCode(err: any): string {
+export function syncSourceErrorCode(err) {
   if (typeof err?.code === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(err.code)) return err.code;
-  const known: Record<string, string> = {
+  const known = {
     "Resposta inválida da consulta Firestore.": "SYNC_FIRESTORE_INVALID_RESPONSE",
     "Página Firestore excedeu o limite solicitado.": "SYNC_FIRESTORE_PAGE_TOO_LARGE",
     "Documento Firestore fora do escopo permitido.": "SYNC_FIRESTORE_SCOPE_MISMATCH",
