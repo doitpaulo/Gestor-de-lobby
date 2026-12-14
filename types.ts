@@ -16,6 +16,37 @@ export const ALL_STATUSES: Status[] = [
   'Cancelado'
 ];
 
+// Older imports may store a single entry, a keyed map, JSON, or a serialized
+// Firestore arrayUnion. Preserve unrecognized values as readable audit records.
+export function normalizeTaskHistory(raw: unknown): HistoryEntry[] {
+  if (raw == null || raw === '') return [];
+  let value = raw;
+  if (typeof value === 'string') {
+    try { value = JSON.parse(value); } catch { /* plain legacy text */ }
+  }
+  if (value == null) return [];
+  const obj = value as Record<string, unknown>;
+  const entries = Array.isArray(value) ? value
+    : typeof value !== 'object' || 'action' in obj ? [value]
+    : Array.isArray(obj._elements) ? obj._elements
+    : Array.isArray(obj.elements) ? obj.elements
+    : Object.values(obj);
+  return entries.map((entry, index) => {
+    if (entry && typeof entry === 'object' && !Array.isArray(entry) && typeof entry.action === 'string') {
+      return {
+        ...entry,
+        id: String(entry.id ?? 'legacy-' + index),
+        date: typeof entry.date === 'string' ? entry.date : '',
+        user: typeof entry.user === 'string' ? entry.user : 'Legado',
+      };
+    }
+    return {
+      id: 'legacy-' + index, date: '', user: 'Legado',
+      action: typeof entry === 'string' ? entry : JSON.stringify(entry) ?? 'Registro antigo'
+    };
+  });
+}
+
 export interface HistoryEntry {
   id: string;
   date: string; // ISO String

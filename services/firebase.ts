@@ -24,7 +24,8 @@ import {
   getDoc,
   setDoc, 
   deleteDoc, 
-  writeBatch, 
+  writeBatch,
+  runTransaction, 
   onSnapshot,
   arrayUnion,
   arrayRemove,
@@ -50,7 +51,9 @@ import {
   AccountRecoveryRequest,
   AccessRequest,
   NEXUS_OWNER_UID,
-  sanitizeMemberPermissions
+  sanitizeMemberPermissions,
+  normalizeTaskHistory,
+  HistoryEntry
 } from '../types';
 import { StorageService } from './storageService';
 
@@ -903,7 +906,7 @@ export const FirebaseService = {
       id: string;
       sprintId: string | null;
       iterationPath?: string | null;
-      historyEntry: any;
+      historyEntry: HistoryEntry;
     }>,
     targetSprintPatch?: {
       id: string;
@@ -913,47 +916,52 @@ export const FirebaseService = {
       id: string;
       tasks: any[];
     }>
-  ): Promise<void> => {
+  ): Promise<Map<string, HistoryEntry[]> | undefined> => {
     if (isGuestUserId(workspaceOwnerUid)) return;
     const nowIso = new Date().toISOString();
-    const batch = writeBatch(db);
+    return runTransaction(db, async transaction => {
+      // Read before writing so concurrent audit entries survive transaction retries.
+      const records = await Promise.all(taskPatches.map(async patch => {
+        const ref = FirebaseService.getTargetDoc('tasks', patch.id, workspaceOwnerUid);
+        const snapshot = await transaction.get(ref);
+        if (!snapshot.exists()) throw new Error('Demanda não encontrada no Firebase: ' + patch.id);
+        const history = normalizeTaskHistory(snapshot.get('history'));
+        if (patch.historyEntry) history.push(patch.historyEntry);
+        return { ref, patch, history };
+      }));
+      const histories = new Map<string, HistoryEntry[]>();
+      for (const { ref, patch, history } of records) {
+        histories.set(patch.id, history);
+        transaction.set(ref, {
+          sprintId: patch.sprintId,
+          ...(patch.iterationPath !== undefined ? { iterationPath: patch.iterationPath } : {}),
+          updatedAt: nowIso,
+          history
+        }, { merge: true });
+      }
 
-    taskPatches.forEach(patch => {
-      const taskRef = FirebaseService.getTargetDoc('tasks', patch.id, workspaceOwnerUid);
-      const payload: Record<string, any> = {
-        sprintId: patch.sprintId,
-        updatedAt: nowIso
-      };
-      if (patch.iterationPath !== undefined) {
-        payload.iterationPath = patch.iterationPath;
+      if (Array.isArray(otherSprintPatches)) {
+        otherSprintPatches.forEach(spPatch => {
+          if (spPatch && spPatch.id && spPatch.id !== targetSprintPatch?.id) {
+            const otherRef = FirebaseService.getTargetDoc('sprints', spPatch.id, workspaceOwnerUid);
+            transaction.set(otherRef, cleanForFirestore({
+              tasks: spPatch.tasks,
+              updatedAt: nowIso
+            }), { merge: true });
+          }
+        });
       }
-      if (patch.historyEntry) {
-        payload.history = arrayUnion(cleanForFirestore(patch.historyEntry));
+
+      if (targetSprintPatch && targetSprintPatch.id) {
+        const sprintRef = FirebaseService.getTargetDoc('sprints', targetSprintPatch.id, workspaceOwnerUid);
+        transaction.set(sprintRef, cleanForFirestore({
+          tasks: targetSprintPatch.tasks,
+          updatedAt: nowIso
+        }), { merge: true });
       }
-      batch.set(taskRef, cleanForFirestore(payload), { merge: true });
+
+      return histories;
     });
-
-    if (Array.isArray(otherSprintPatches)) {
-      otherSprintPatches.forEach(spPatch => {
-        if (spPatch && spPatch.id && spPatch.id !== targetSprintPatch?.id) {
-          const otherRef = FirebaseService.getTargetDoc('sprints', spPatch.id, workspaceOwnerUid);
-          batch.set(otherRef, cleanForFirestore({
-            tasks: spPatch.tasks,
-            updatedAt: nowIso
-          }), { merge: true });
-        }
-      });
-    }
-
-    if (targetSprintPatch && targetSprintPatch.id) {
-      const sprintRef = FirebaseService.getTargetDoc('sprints', targetSprintPatch.id, workspaceOwnerUid);
-      batch.set(sprintRef, cleanForFirestore({
-        tasks: targetSprintPatch.tasks,
-        updatedAt: nowIso
-      }), { merge: true });
-    }
-
-    await batch.commit();
   },
 
   // Workflow & Pipeline Settings directly in Firestore

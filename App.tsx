@@ -23,7 +23,7 @@ import { ForcePasswordChangeScreen } from './components/ForcePasswordChangeScree
 import { AccountHelpModal } from './components/AccountHelpModal';
 import { NotificationService } from './services/notificationService';
 import { OWNER_EMAIL, isUserAdmin, isOwnerUser, isTaskAuthorized, getUserPermissions } from './services/storageService';
-import { NEXUS_OWNER_UID, Task, SubTask, Developer, User, WorkspaceMember, UserRole, UserStatus, UserPermissions, TaskType, Priority, HistoryEntry, WorkflowPhase, Robot, DocumentConfig, Sprint, SprintTask, DevOpsConfig, isCompletedStatus, isCancelledStatus, isTerminalStatus, normalizeStatus, normalizeTaskType, formatCivilDate, parseCivilDate, getTodayCivilString, isValidDurationString, parseDuration, getTaskSprintId, getTaskSprint } from './types';
+import { normalizeTaskHistory, NEXUS_OWNER_UID, Task, SubTask, Developer, User, WorkspaceMember, UserRole, UserStatus, UserPermissions, TaskType, Priority, HistoryEntry, WorkflowPhase, Robot, DocumentConfig, Sprint, SprintTask, DevOpsConfig, isCompletedStatus, isCancelledStatus, isTerminalStatus, normalizeStatus, normalizeTaskType, formatCivilDate, parseCivilDate, getTodayCivilString, isValidDurationString, parseDuration, getTaskSprintId, getTaskSprint } from './types';
 import { IconHome, IconKanban, IconList, IconUpload, IconDownload, IconUsers, IconClock, IconChevronLeft, IconPlus, IconProject, IconCheck, IconChartBar, IconRobot, IconDocument, IconSprint, IconSearch, IconCalendar, IconTerminal, IconShieldCheck, IconMenu, IconX, IconPencil, IconBell, IconAlertCircle, IconBot, IconCode, IconKey } from './components/Icons';
 import { DEFAULT_PLANNING_CONFIG, PlanningDriver, addCalendarDaysIso, applyPlanningFieldChange, calculateBusinessHoursBetween, calculateEndDateFromHours, formatHoursAsDuration, getTaskPlanningMetrics, roundPlanningHours } from './services/planningUtils';
 import { collectRegisteredIterationPaths, deriveDatesFromDevOpsSprintName, extractDevOpsProjectPrefix, formatDevOpsSprintName, normalizeIterationPath } from './services/sprintUtils';
@@ -683,26 +683,6 @@ const FilterBar = ({ filters, setFilters, devs, sprints, extraActions, className
        </div>
     </div>
   )
-};
-
-const normalizeTaskHistory = (history: unknown): HistoryEntry[] => {
-    if (typeof history === 'string') {
-        try {
-            history = JSON.parse(history);
-        } catch {
-            return [];
-        }
-    }
-    if (!history || typeof history !== 'object') return [];
-
-    const candidates = Array.isArray(history)
-        ? history
-        : 'action' in history ? [history] : Object.values(history);
-    return candidates.filter((entry): entry is HistoryEntry =>
-        entry !== null && typeof entry === 'object' &&
-        typeof entry.id === 'string' && typeof entry.date === 'string' &&
-        typeof entry.user === 'string' && typeof entry.action === 'string'
-    );
 };
 
 const detectChanges = (original: Task, updated: Task, user: User): HistoryEntry[] => {
@@ -2125,7 +2105,7 @@ const KanbanView = ({ tasks, setTasks, devs, onEditTask, user }: { tasks: Task[]
 
     if (historyAction) {
         const entry: HistoryEntry = { id: Math.random().toString(36).substr(2, 9), date: new Date().toISOString(), user: user.name, action: historyAction };
-        task.history = [...(task.history || []), entry];
+        task.history = [...normalizeTaskHistory(task.history), entry];
     }
 
     // 2. Handle Logic for Reordering within the Column
@@ -2180,7 +2160,7 @@ const KanbanView = ({ tasks, setTasks, devs, onEditTask, user }: { tasks: Task[]
                     action: `Prioridade ajustada para '${autoPriority}' devido à posição na lista`
                 };
                 originalTask.priority = autoPriority;
-                originalTask.history = [...(originalTask.history || []), rankEntry];
+                originalTask.history = [...normalizeTaskHistory(originalTask.history), rankEntry];
             }
         }
     });
@@ -2556,7 +2536,7 @@ const ListView = ({
         if (action === 'assign') { updatedTask.assignee = payload; actionName = `Atribuiu (Em massa) para ${payload}`; }
         if (actionName) { 
           const entry: HistoryEntry = { id: Math.random().toString(36).substr(2, 9), date: new Date().toISOString(), user: user.name, action: actionName }; 
-          updatedTask.history = [...(t.history || []), entry]; 
+          updatedTask.history = [...normalizeTaskHistory(t.history), entry]; 
         }
         return updatedTask;
       }
@@ -2571,7 +2551,7 @@ const ListView = ({
       const updated = tasks.map(t => {
           if (t.id === taskId) {
               const entry: HistoryEntry = { id: Math.random().toString(36).substr(2, 9), date: new Date().toISOString(), user: user.name, action: `Alterou Tipo para ${newType}` };
-              return { ...t, type: newType, history: [...(t.history || []), entry] };
+              return { ...t, type: newType, history: [...normalizeTaskHistory(t.history), entry] };
           }
           return t;
       });
@@ -2583,7 +2563,7 @@ const ListView = ({
       const updated = tasks.map(t => {
           if (t.id === taskId) {
               const entry: HistoryEntry = { id: Math.random().toString(36).substr(2, 9), date: new Date().toISOString(), user: user.name, action: `Alterou Status para ${newStatus}` };
-              return { ...t, status: newStatus, history: [...(t.history || []), entry] };
+              return { ...t, status: newStatus, history: [...normalizeTaskHistory(t.history), entry] };
           }
           return t;
       });
@@ -2596,7 +2576,7 @@ const ListView = ({
           if (t.id === taskId) {
               const val = newAssignee || null;
               const entry: HistoryEntry = { id: Math.random().toString(36).substr(2, 9), date: new Date().toISOString(), user: user.name, action: `Alterou Desenvolvedor para ${val || 'Sem Atribuição'}` };
-              return { ...t, assignee: val, history: [...(t.history || []), entry] };
+              return { ...t, assignee: val, history: [...normalizeTaskHistory(t.history), entry] };
           }
           return t;
       });
@@ -6730,7 +6710,7 @@ const ProjectFlowView = ({ offerQa, tasks, setTasks, devs, onEditTask, user, wor
                 const currentData = t.projectData || { currentPhaseId: '1', phaseStatus: 'Não Iniciado', completedActivities: [] }; 
                 updatedTask = { ...t, projectData: { ...currentData, currentPhaseId: phaseId, phaseStatus: status } }; 
                 const entry: HistoryEntry = { id: Math.random().toString(36).substr(2, 9), date: new Date().toISOString(), user: user.name, action: `Atualizou status da fase para ${status}` }; 
-                updatedTask.history = [...(updatedTask.history || []), entry]; 
+                updatedTask.history = [...normalizeTaskHistory(updatedTask.history), entry]; 
                 
                 // Set endDate if 100% complete
                 const progress = calculateTaskProgress(updatedTask, workflowConfig);
@@ -6770,7 +6750,7 @@ const ProjectFlowView = ({ offerQa, tasks, setTasks, devs, onEditTask, user, wor
                         projectData: { ...(t.projectData || { completedActivities: [] }), currentPhaseId: newPhase.id, phaseStatus: newPhase.statuses[0] } 
                     };
                     const entry: HistoryEntry = { id: Math.random().toString(36).substr(2, 9), date: new Date().toISOString(), user: user.name, action: `Alterou fase do projeto para ${newPhase.name}` }; 
-                    updatedTask.history = [...(updatedTask.history || []), entry]; 
+                    updatedTask.history = [...normalizeTaskHistory(updatedTask.history), entry]; 
 
                     // Set endDate if 100% complete
                     const progress = calculateTaskProgress(updatedTask, workflowConfig);
@@ -10935,7 +10915,7 @@ const TaskModal = ({ onScheduleQa, task, developers, allTasks, onClose, onSave, 
             {taskHistory.reverse().map(entry => (
                 <div key={entry.id} className="text-xs bg-dark-900/60 p-3 rounded-xl border border-slate-800/60 hover:border-slate-750 transition-colors">
                     <div className="flex justify-between text-slate-500 mb-1">
-                        <span className="font-mono">{new Date(entry.date).toLocaleString()}</span>
+                        <span className="font-mono">{entry.date ? new Date(entry.date).toLocaleString() : 'Data não informada'}</span>
                         <span className="font-medium text-indigo-400">{entry.user}</span>
                     </div>
                     <p className="text-slate-300">{entry.action}</p>
@@ -12596,7 +12576,7 @@ export default function App() {
                 const robotName = finalTask.automationName || finalTask.summary; 
                 if (!robots.some(r => r.name.toLowerCase() === robotName.toLowerCase()) && robotName) { 
                     robotToCreate = { id: `rpa-auto-${Date.now()}`, name: robotName, area: finalTask.managementArea || 'N/A', developer: finalTask.assignee || 'N/A', folder: finalTask.projectPath || 'N/A', owners: finalTask.requester || 'N/A', status: 'ATIVO', ticketNumber: finalTask.id, fte: finalTask.fteValue || 0 };
-                    finalTask.history = [...(finalTask.history || []), { id: Math.random().toString(36).substr(2, 9), date: new Date().toISOString(), user: 'Sistema', action: `Robô '${robotName}' cadastrado automaticamente na base RPA.` }]; 
+                    finalTask.history = [...normalizeTaskHistory(finalTask.history), { id: Math.random().toString(36).substr(2, 9), date: new Date().toISOString(), user: 'Sistema', action: `Robô '${robotName}' cadastrado automaticamente na base RPA.` }]; 
                 } 
             } 
         } 
