@@ -1,3 +1,4 @@
+import firebaseConfig from "../firebase-applet-config.json" with { type: "json" };
 import express from "express";
 import fs from "fs";
 import path from "path";
@@ -930,6 +931,84 @@ router.post("/devops/task-fields", async (req: express.Request, res: express.Res
 });
 
 // API Route: Create Task (Incident / Improvement)
+router.post("/devops/story-options", async (req: express.Request, res: express.Response) => {
+  res.set("Cache-Control", "private, no-store");
+  try {
+    const { organization, project, pat, kind, uid } = req.body;
+    const story = kind === "Incidente" ? "Sustentação" : kind === "Melhoria" ? "Melhoria" : "";
+    if (!story) return res.status(400).json({ error: "Tipo inválido." });
+    const saved = readDevOpsConfig();
+    const shared = !pat || String(pat).includes("••••");
+    // A shared credential must never be redirected to a caller-supplied project.
+    if (shared) {
+      const bearer = (req.headers.authorization || "").replace(/^Bearer\s+/i, "").trim();
+      if (!bearer || typeof uid !== "string" || !uid || uid.includes("/")) return res.sendStatus(401);
+      try {
+        const identity = await PowerBIService.verifyFirebaseIdToken(bearer, uid);
+        if (identity.uid !== uid) return res.sendStatus(403);
+        if (uid !== NEXUS_OWNER_UID) {
+          const db = firebaseConfig.firestoreDatabaseId || "(default)";
+          const member = await fetch("https://firestore.googleapis.com/v1/projects/" + firebaseConfig.projectId +
+            "/databases/" + db + "/documents/users/" + encodeURIComponent(NEXUS_OWNER_UID) + "/members/" + encodeURIComponent(uid),
+            { headers: { Authorization: "Bearer " + bearer }, signal: AbortSignal.timeout(8000) });
+          if (!member.ok) return res.sendStatus(403);
+          const fields = (await member.json()).fields;
+          if (fields?.status?.stringValue !== "active" || fields.mustChangePassword?.booleanValue) return res.sendStatus(403);
+        }
+      } catch { return res.sendStatus(403); }
+      if (!saved.isActive || organization !== saved.organization || project !== saved.project) return res.sendStatus(403);
+    }
+    const token = String(shared ? saved.pat || "" : pat).trim();
+    if (!token || !organization || !project) return res.sendStatus(400);
+    const base = "https://dev.azure.com/" + encodeURIComponent(organization) + "/" + encodeURIComponent(project) + "/_apis/wit/";
+    const post = async (path: string, data: object) => {
+      const response = await fetch(base + path, {
+        method: "POST", redirect: "error", signal: AbortSignal.timeout(15000),
+        headers: { "Content-Type": "application/json", Authorization: "Basic " + Buffer.from(":" + token).toString("base64") },
+        body: JSON.stringify(data)
+      });
+      if (!response.ok) throw new Error("Azure");
+      return response.json();
+    };
+    const items = async (ids: number[]) => {
+      const result: any[] = [];
+      for (let i = 0; i < ids.length; i += 200) {
+        const batch = await post("workitemsbatch?api-version=7.1", {
+          ids: ids.slice(i, i + 200), errorPolicy: "Omit",
+          fields: ["System.Title", "System.WorkItemType", "System.Parent", "System.TeamProject"]
+        });
+        result.push(...batch.value);
+      }
+      return result;
+    };
+    const stories: any[] = [];
+    let lastId = 0;
+    while (true) {
+      const page = await post("wiql?$top=1000&api-version=7.1", {
+        query: "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.WorkItemType] = 'User Story' AND [System.Title] CONTAINS '" +
+          story + "' AND [System.Id] > " + lastId + " ORDER BY [System.Id] ASC"
+      });
+      const ids = page.workItems.map((item: { id: number }) => item.id);
+      stories.push(...await items(ids));
+      if (ids.length < 1000) break;
+      const next = ids[ids.length - 1];
+      if (!Number.isSafeInteger(next) || next <= lastId) throw new Error("Page");
+      lastId = next;
+    }
+    const parents = [...new Set<number>(stories.map(s => s.fields["System.Parent"]).filter(Number.isSafeInteger))];
+    const features = new Map((await items(parents)).filter(f => f.fields["System.WorkItemType"] === "Feature").map(f => [f.id, f.fields]));
+    const options = stories.flatMap(s => {
+      const parent = features.get(s.fields["System.Parent"]);
+      if (!parent || parent["System.TeamProject"] !== s.fields["System.TeamProject"] ||
+          s.fields["System.WorkItemType"] !== "User Story" || !s.fields["System.Title"].toLowerCase().includes(story.toLowerCase())) return [];
+      return [{ id: String(s.id), title: s.fields["System.Title"], feature: parent["System.Title"] }];
+    });
+    res.json(options.sort((a, b) => a.feature.localeCompare(b.feature, "pt-BR")));
+  } catch {
+    res.status(502).json({ error: "Não foi possível consultar as User Stories." });
+  }
+});
+
 router.post("/devops/create-task", async (req: express.Request, res: express.Response) => {
   try {
     const {
