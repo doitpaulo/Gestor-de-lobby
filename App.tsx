@@ -6653,10 +6653,75 @@ const AutomationTotemView = ({ tasks, setTasks, robots }: any) => {
     );
 };
 
-const ProjectFlowView = ({ tasks, setTasks, devs, onEditTask, user, workflowConfig, setWorkflowConfig, sprints, setSprints, syncTaskWithSprints, showToast }: any) => {
+const inQa = (task: Task | undefined, phases: WorkflowPhase[]) => {
+    if (!task || !['Melhoria', 'Nova Automação'].includes(task.type)) return false;
+    const data = task.projectData;
+    const phase = phases.find(p => p.id === data?.currentPhaseId);
+    const status = data?.phaseStatus || '';
+    if (/conclu[ií]d|cancelad|executar produ|primeiras execu/i.test(status)) return false;
+    return /\bQA\b|homologa/i.test(phase?.name || '') || /^(executar )?(qa|homologa)/i.test(status);
+};
+
+const qaEmail = (assignee: string | null, devs: Developer[], members: WorkspaceMember[]) => {
+    const name = assignee?.trim().toLowerCase();
+    if (!name) return '';
+    const valid = (s?: string) => !!s && /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(s);
+    if (valid(name)) return name;
+    const matches = devs.filter(d => d.name.trim().toLowerCase() === name);
+    if (matches.length > 1) return '';
+    const dev = matches[0];
+    if (valid(dev?.email?.trim())) return dev.email!.trim();
+    const contacts = members.filter(m => dev?.linkedUid ? m.uid === dev.linkedUid :
+        dev?.linkedMemberId ? m.id === dev.linkedMemberId :
+        (dev && m.linkedDevId === dev.id) || m.linkedDevName?.trim().toLowerCase() === name);
+    return contacts.length === 1 && valid(contacts[0].email?.trim()) ? contacts[0].email.trim() : '';
+};
+
+const qaMeetingUrl = (task: Task, email: string) => {
+    const project = window.location.origin + window.location.pathname + '#/projects?project=' + encodeURIComponent(task.id);
+    const params = new URLSearchParams({
+        subject: '[Nexus] Homologação QA – ' + task.summary,
+        content: 'Alinhar os cenários de teste e critérios de aceite do projeto ' + task.id +
+            '. Duração sugerida: 30 minutos.\n' + project
+    });
+    if (email) params.set('attendees', email);
+    return 'https://teams.microsoft.com/l/meeting/new?' + params.toString().replace(/\+/g, '%20');
+};
+
+const QaMeetingDialog = ({ task, devs, close }: { task: Task; devs: Developer[]; close: () => void }) => {
+    const dialog = useRef<HTMLDialogElement>(null);
+    useEffect(() => {
+        const element = dialog.current!;
+        element.showModal();
+        return () => element.close();
+    }, []);
+    const email = qaEmail(task.assignee, devs, StorageService.getMembers());
+    return (
+        <dialog ref={dialog} onCancel={close} aria-labelledby="qa-title"
+            className="m-auto w-[92%] max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-6 text-slate-100 shadow-xl backdrop:bg-black/70">
+            <h2 id="qa-title" className="text-lg font-bold">Agendar alinhamento de homologação?</h2>
+            <p className="mt-3 break-words text-sm">{task.id} · {task.summary}</p>
+            <p className="mt-2 break-words text-sm text-indigo-300">Atribuído a {task.assignee || 'ninguém'} {email && '(' + email + ')'}</p>
+            {!email && <p className="mt-2 text-sm text-amber-300">Sem e-mail confirmado. Adicione o participante no Teams.</p>}
+            <p className="my-4 text-sm text-slate-300">Escolha o horário e revise o convite no Teams antes de enviar.</p>
+            <div className="flex flex-wrap justify-end gap-3 text-sm font-semibold">
+                <button type="button" className="rounded-lg bg-slate-700 px-4 py-2" onClick={close}>Agora não</button>
+                <a className="rounded-lg bg-indigo-600 px-4 py-2 hover:bg-indigo-500" target="_blank" rel="noopener noreferrer"
+                    href={qaMeetingUrl(task, email)} onClick={close}>Agendar no Teams</a>
+            </div>
+        </dialog>
+    );
+};
+
+const ProjectFlowView = ({ offerQa, tasks, setTasks, devs, onEditTask, user, workflowConfig, setWorkflowConfig, sprints, setSprints, syncTaskWithSprints, showToast }: any) => {
+    const [projectParams] = useSearchParams();
+    const projectId = projectParams.get('project');
+    useEffect(() => {
+        setFilters(prev => ({ ...prev, search: projectId || '' }));
+    }, [projectId]);
     const [isConfigOpen, setIsConfigOpen] = useState(false);
     const [filters, setFilters] = useState<{search: string, type: string[], priority: string[], status: string[], assignee: string[]}>({ search: '', type: [], priority: [], status: [], assignee: [] });
-    const filteredTasks = useMemo(() => { return tasks.filter((t:Task) => { const isProjectType = t.type === 'Melhoria' || t.type === 'Nova Automação'; if (!isProjectType) return false; const matchesSearch = t.summary.toLowerCase().includes(filters.search.toLowerCase()) || t.id.toLowerCase().includes(filters.search.toLowerCase()) || (t.requester && t.requester.toLowerCase().includes(filters.search.toLowerCase())); const matchesType = filters.type.length === 0 || filters.type.includes(t.type); const matchesPriority = filters.priority.length === 0 || filters.priority.includes(t.priority); const matchesStatus = filters.status.length === 0 || filters.status.includes(t.status); let matchesAssignee = true; if (filters.assignee.length > 0) { const hasUnassigned = filters.assignee.includes('Não Atribuído'); if (hasUnassigned) { matchesAssignee = !t.assignee || filters.assignee.includes(t.assignee); } else { matchesAssignee = !!t.assignee && filters.assignee.includes(t.assignee); } } return matchesSearch && matchesType && matchesPriority && matchesStatus && matchesAssignee; }); }, [tasks, filters]);
+    const filteredTasks = useMemo(() => { return tasks.filter((t:Task) => { const isProjectType = t.type === 'Melhoria' || t.type === 'Nova Automação'; if (!isProjectType) return false; const matchesSearch = t.id.toLowerCase() === filters.search.toLowerCase() || t.summary.toLowerCase().includes(filters.search.toLowerCase()) || t.id.toLowerCase().includes(filters.search.toLowerCase()) || (t.requester && t.requester.toLowerCase().includes(filters.search.toLowerCase())); const matchesType = filters.type.length === 0 || filters.type.includes(t.type); const matchesPriority = filters.priority.length === 0 || filters.priority.includes(t.priority); const matchesStatus = filters.status.length === 0 || filters.status.includes(t.status); let matchesAssignee = true; if (filters.assignee.length > 0) { const hasUnassigned = filters.assignee.includes('Não Atribuído'); if (hasUnassigned) { matchesAssignee = !t.assignee || filters.assignee.includes(t.assignee); } else { matchesAssignee = !!t.assignee && filters.assignee.includes(t.assignee); } } return matchesSearch && matchesType && matchesPriority && matchesStatus && matchesAssignee; }); }, [tasks, filters]);
     
     const handlePhaseUpdate = (taskId: string, phaseId: string, status: string) => { 
         let updatedTask: Task | null = null;
@@ -6681,6 +6746,7 @@ const ProjectFlowView = ({ tasks, setTasks, devs, onEditTask, user, workflowConf
         StorageService.saveTasks(updated); 
 
         if (updatedTask) {
+            offerQa(tasks.find((t: Task) => t.id === taskId), updatedTask);
             const { newSprints, changed } = syncTaskWithSprints(updatedTask, sprints);
             if (changed) {
                 setSprints(newSprints);
@@ -6721,6 +6787,7 @@ const ProjectFlowView = ({ tasks, setTasks, devs, onEditTask, user, workflowConf
         StorageService.saveTasks(updated); 
 
         if (updatedTask) {
+            offerQa(tasks.find((t: Task) => t.id === taskId), updatedTask);
             const { newSprints, changed } = syncTaskWithSprints(updatedTask, sprints);
             if (changed) {
                 setSprints(newSprints);
@@ -9579,7 +9646,7 @@ const AuthPage = ({ onLogin }: { onLogin: (user: User) => void }) => {
     );
 };
 
-const TaskModal = ({ task, developers, allTasks, onClose, onSave, onDelete, workflowConfig, onOpenManageDevs, canEdit = true, canDelete = true }: any) => {
+const TaskModal = ({ onScheduleQa, task, developers, allTasks, onClose, onSave, onDelete, workflowConfig, onOpenManageDevs, canEdit = true, canDelete = true }: any) => {
     const [formData, setFormData] = useState<Task>(task ? { ...task, status: normalizeStatus(task.status) } : { id: '', type: 'Incidente', summary: '', description: '', requester: '', priority: '3 - Moderada', status: 'Novo', assignee: null, estimatedTime: '', actualTime: '', startDate: '', endDate: '', projectPath: '', automationName: '', managementArea: '', fteValue: undefined, blocker: '', projectData: { currentPhaseId: '1', phaseStatus: 'Não Iniciado', completedActivities: [] } });
     const [isSyncing, setIsSyncing] = useState(false);
     const [syncLog, setSyncLog] = useState<string[]>([]);
@@ -10769,6 +10836,10 @@ const TaskModal = ({ task, developers, allTasks, onClose, onSave, onDelete, work
         </div>{isProject && (
     <div className="bg-indigo-900/10 border border-indigo-500/30 p-4 rounded-lg space-y-4">
         <h4 className="text-sm font-bold text-indigo-300 flex items-center gap-2"><IconProject className="w-4 h-4" /> Ciclo de Vida do Projeto & Subtarefas</h4>
+        {inQa(task, workflowConfig) && inQa(formData, workflowConfig) && (
+            <button type="button" className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
+                onClick={() => onScheduleQa(task)}>Agendar reunião no Teams</button>
+        )}
         <div className="grid grid-cols-2 gap-4">
             <div>
                 <label className="block text-xs text-slate-400 mb-1 font-medium uppercase tracking-wider">Fase Atual</label>
@@ -11466,6 +11537,10 @@ export default function App() {
   const [robots, setRobots] = useState<Robot[]>(() => StorageService.getRobots());
   const [sprints, setSprints] = useState<Sprint[]>(() => StorageService.getSprints());
   const [workflowConfig, setWorkflowConfig] = useState<WorkflowPhase[]>(() => StorageService.getWorkflowConfig(DEFAULT_WORKFLOW));
+  const [qaTask, setQaTask] = useState<Task | null>(null);
+  const offerQa = (before: Task | undefined, after: Task) => {
+      if (!inQa(before, workflowConfig) && inQa(after, workflowConfig)) setQaTask(after);
+  };
   const [documentsConfig, setDocumentsConfig] = useState<DocumentConfig[]>(() => StorageService.getDocumentsConfig(DEFAULT_DOCS));
   const [isInitialDataLoaded, setIsInitialDataLoaded] = useState(false);
 
@@ -12538,6 +12613,7 @@ export default function App() {
         return;
     }
 
+    offerQa(editingTask?.id ? editingTask : existingByCleanId, finalTask);
     setEditingTask(currentTask => currentTask === editingTask ? null : currentTask);
 
     if (robotToCreate) {
@@ -13212,8 +13288,9 @@ export default function App() {
     </div>
   </div>
 )}
+{qaTask && <QaMeetingDialog task={qaTask} devs={devs} close={() => setQaTask(null)} />}
 {editingTask && (
-  <TaskModal 
+  <TaskModal onScheduleQa={setQaTask}
     task={editingTask} 
     developers={devs} 
     allTasks={visibleTasks} 
@@ -13307,7 +13384,7 @@ export default function App() {
   return (
     <Routes>
       <Route path="/" element={canAccessModule('dashboard') ? <DashboardView tasks={visibleTasks} devs={devs} onEditTask={setEditingTask} onUpdateTask={handleTaskUpdate} onOpenUpload={() => setIsUploadModalOpen(true)} onCreateTask={handleCreateTask} onOpenNotifications={() => setIsNotificationCenterOpen(true)} user={user!} /> : <Navigate to={defaultAllowedPath} replace />} />
-      <Route path="/projects" element={canAccessModule('projects') ? <ProjectFlowView tasks={visibleTasks} setTasks={setTasks} devs={devs} onEditTask={setEditingTask} user={user!} workflowConfig={workflowConfig} setWorkflowConfig={setWorkflowConfig} sprints={sprints} setSprints={setSprints} syncTaskWithSprints={syncTaskWithSprints} showToast={showToast} /> : <Navigate to={defaultAllowedPath} replace />} />
+      <Route path="/projects" element={canAccessModule('projects') ? <ProjectFlowView offerQa={offerQa} tasks={visibleTasks} setTasks={setTasks} devs={devs} onEditTask={setEditingTask} user={user!} workflowConfig={workflowConfig} setWorkflowConfig={setWorkflowConfig} sprints={sprints} setSprints={setSprints} syncTaskWithSprints={syncTaskWithSprints} showToast={showToast} /> : <Navigate to={defaultAllowedPath} replace />} />
       <Route path="/esteira" element={canAccessModule('esteira') ? <DocumentPipelineView tasks={visibleTasks} setTasks={setTasks} devs={devs} documentsConfig={documentsConfig} setDocumentsConfig={setDocumentsConfig} user={user!} /> : <Navigate to={defaultAllowedPath} replace />} />
       <Route path="/sprints" element={canAccessModule('sprints') ? <SprintsView tasks={visibleTasks} setTasks={setTasks} sprints={sprints} setSprints={setSprints} devs={devs} user={user!} onEditTask={setEditingTask} showToast={showToast} /> : <Navigate to={defaultAllowedPath} replace />} />
       <Route path="/project-report" element={canAccessModule('projectReport') ? <ProjectReportView tasks={visibleTasks} workflowConfig={workflowConfig} devs={devs} sprints={sprints} /> : <Navigate to={defaultAllowedPath} replace />} />
