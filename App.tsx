@@ -9646,6 +9646,90 @@ const AuthPage = ({ onLogin }: { onLogin: (user: User) => void }) => {
     );
 };
 
+type StoryOption = { id: string; feature: string; title: string };
+const storySearch = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+
+const StoryPicker = ({ kind, value, choose }: { kind: string; value: string; choose: (id: string) => void }) => {
+    const [open, setOpen] = useState(false);
+    const [query, setQuery] = useState('');
+    const [options, setOptions] = useState<StoryOption[]>([]);
+    const [error, setError] = useState('');
+    const [loading, setLoading] = useState(false);
+    const [revision, refresh] = useState(0);
+    useEffect(() => { setOptions([]); setQuery(''); setError(''); }, [kind]);
+    const category = kind === 'Incidente' ? 'Sustentação' : 'Melhoria';
+    useEffect(() => {
+        if (!open) return;
+        const controller = new AbortController();
+        let timer: number;
+        const load = async () => {
+            setLoading(true);
+            setError('');
+            try {
+                const { isActive, organization, project, pat } = StorageService.getDevOpsConfig();
+                if (!isActive || !organization || !project || !pat) throw new Error();
+                const user = auth.currentUser;
+                const token = pat.includes('••••') ? await user?.getIdToken() : undefined;
+                const result = await fetch('/api/devops/story-options', {
+                    method: 'POST', cache: 'no-store', signal: controller.signal,
+                    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+                    body: JSON.stringify({ organization, project, pat, kind, uid: user?.uid })
+                });
+                if (!result.ok) throw new Error();
+                const rows = await result.json();
+                if (!Array.isArray(rows)) throw new Error();
+                if (!controller.signal.aborted) setOptions(rows);
+            } catch {
+                if (!controller.signal.aborted) {
+                    setOptions([]);
+                    setError('Não foi possível consultar o DevOps. Tente atualizar ou digite o ID manualmente.');
+                }
+            } finally {
+                if (!controller.signal.aborted) {
+                    setLoading(false);
+                    timer = window.setTimeout(load, 60000);
+                }
+            }
+        };
+        void load();
+        return () => { controller.abort(); window.clearTimeout(timer); };
+    }, [kind, open, revision]);
+
+    const selected = options.find(row => row.id === value);
+    const needle = storySearch(query);
+    const matches = options.filter(row => storySearch(row.id + ' ' + row.feature + ' ' + row.title).includes(needle));
+    return (
+        <div className="mb-3 space-y-2 text-xs">
+            <button type="button" aria-expanded={open} aria-controls="devops-options"
+                className="w-full flex justify-between gap-2 rounded-lg border border-sky-800 bg-sky-950/40 p-3 text-left text-sky-200"
+                onClick={() => { setQuery(''); setLoading(true); setOpen(!open); }}>
+                <span className="break-words">{selected ? '#' + selected.id + ' · ' + selected.feature : 'Buscar Feature · ' + category}</span>
+                <span aria-hidden="true">{open ? '▴' : '▾'}</span>
+            </button>
+            {open && <div id="devops-options" className="rounded-lg border border-slate-700 bg-slate-950 p-2 space-y-2"
+                onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } }}>
+                <div className="flex gap-2">
+                    <input autoFocus type="search" aria-label="Pesquisar por Feature ou ID da User Story"
+                        className="min-w-0 flex-1 rounded bg-slate-800 p-2 text-white" placeholder="Nome da Feature ou ID da User Story"
+                        value={query} onChange={e => setQuery(e.target.value)} />
+                    <button type="button" disabled={loading} onClick={() => refresh(n => n + 1)} className="text-sky-300 px-1">Atualizar</button>
+                </div>
+                <p role="status" className="text-slate-400">{loading ? 'Consultando o Azure DevOps…' : error ||
+                    (matches.length ? matches.length + ' opções · ' + category : 'Nenhum resultado. Digite o ID manualmente abaixo.')}</p>
+                {!loading && matches.length > 0 && <ul className="max-h-52 overflow-y-auto divide-y divide-slate-800">
+                    {matches.map(row => <li key={row.id}>
+                        <button type="button" className="w-full rounded p-2 text-left hover:bg-slate-800 focus:bg-slate-800 break-words"
+                            onClick={() => { choose(row.id); setOpen(false); }}>
+                            <strong className="text-sky-300">#{row.id}</strong> · {row.feature}
+                            <span className="block text-slate-400">{row.title}</span>
+                        </button>
+                    </li>)}
+                </ul>}
+            </div>}
+        </div>
+    );
+};
+
 const TaskModal = ({ onScheduleQa, task, developers, allTasks, onClose, onSave, onDelete, workflowConfig, onOpenManageDevs, canEdit = true, canDelete = true }: any) => {
     const [formData, setFormData] = useState<Task>(task ? { ...task, status: normalizeStatus(task.status) } : { id: '', type: 'Incidente', summary: '', description: '', requester: '', priority: '3 - Moderada', status: 'Novo', assignee: null, estimatedTime: '', actualTime: '', startDate: '', endDate: '', projectPath: '', automationName: '', managementArea: '', fteValue: undefined, blocker: '', projectData: { currentPhaseId: '1', phaseStatus: 'Não Iniciado', completedActivities: [] } });
     const [isSyncing, setIsSyncing] = useState(false);
@@ -9865,7 +9949,10 @@ const TaskModal = ({ onScheduleQa, task, developers, allTasks, onClose, onSave, 
         if (name === 'hasCost') finalValue = value === 'true' || value === true;
         if (name === 'dispatchCount') finalValue = value === '' ? undefined : parseInt(value, 10);
         if (name === 'costValue') finalValue = value === '' ? undefined : parseFloat(value);
-        setFormData(prev => ({ ...prev, [name]: finalValue })); 
+        setFormData(prev => ({
+            ...prev, [name]: finalValue,
+            ...(name === 'type' && value !== prev.type && !prev.devopsFeatureId ? { devopsUserStoryId: undefined } : {})
+        })); 
     };
     const handleProjectDataChange = (key: string, value: any) => { setFormData(prev => ({ ...prev, projectData: { ...prev.projectData!, [key]: value } })); };
     const toggleActivity = (activity: string) => { const currentActivities = formData.projectData?.completedActivities || []; if (currentActivities.includes(activity)) handleProjectDataChange('completedActivities', currentActivities.filter(a => a !== activity)); else handleProjectDataChange('completedActivities', [...currentActivities, activity]); };
@@ -10610,7 +10697,11 @@ const TaskModal = ({ onScheduleQa, task, developers, allTasks, onClose, onSave, 
             ) : (
                 <div className="space-y-3">
                     <div>
-                        <label htmlFor="task-devopsUserStoryId" className="block text-[11px] text-slate-400 mb-1 font-bold uppercase tracking-wider">ID da User Story Parent (Azure DevOps)</label>
+                        {(formData.type === 'Incidente' || formData.type === 'Melhoria') && (
+                            <StoryPicker kind={formData.type} value={formData.devopsUserStoryId || ''}
+                                choose={id => setFormData(prev => ({ ...prev, devopsUserStoryId: id }))} />
+                        )}
+                        <label htmlFor="task-devopsUserStoryId" className="block text-[11px] text-slate-400 mb-1 font-bold uppercase tracking-wider">ID da User Story · seleção ou digitação manual</label>
                         <div className="flex gap-2">
                             <input 
                                 id="task-devopsUserStoryId"
