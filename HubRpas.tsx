@@ -19,7 +19,7 @@ const owner = (t:Task) => t.assignee?.trim() || 'Sem responsável';
 const unique = (values:string[]) => [...new Set(values)].sort(cmp);
 const isProject = (t:Task) => t.type === 'Nova Automação' || t.type === 'Melhoria';
 const stages = ['Assessment','Backlog BA','Backlog DEV','Execução','Bloqueados','Revisar fase'];
-type Config = { from:string; to:string; ba:string[]; areas:Record<string,string> };
+export type Config = { from:string; to:string; ba:string[] };
 
 function delivered(t:Task) {
   const dates = normalizeTaskHistory(t.history).flatMap(h => {
@@ -53,7 +53,7 @@ export function hubData(tasks:Task[], phases:WorkflowPhase[], cfg:Config) {
       running || /desenvolvimento|execucao|homologa|\bqa\b|producao/.test(p) ? 3 : 5;
     const dev = owner(t);
     const assigned = !t.assignee?.trim() || (stage===2 && cfg.ba.includes(dev)) ? 'DEV a alocar' : dev;
-    const vp = cfg.areas[area(t)]?.trim() || area(t);
+    const vp = area(t);
     const start = day(t.startDate), end = day(t.endDate);
     return {t,phase,step,coe,done,running,stage,dev,assigned,vp,start,end,...(done ? delivered(t) : {date:'',source:''})};
   });
@@ -63,7 +63,21 @@ export function hubData(tasks:Task[], phases:WorkflowPhase[], cfg:Config) {
   const counts = (list:typeof rows) => stages.map((_,i)=>list.filter(r=>r.stage===i).length);
   return {active,deliveries,rows,counts,totals:counts(active)};
 }
-type Data = ReturnType<typeof hubData>;
+export type Data = ReturnType<typeof hubData>;
+export function hubGroups(data:Data,cfg:Config,devs:Developer[]) {
+  const {active,deliveries,counts}=data;
+  const coe=active.filter(r=>r.coe), blocked=active.filter(r=>r.stage===4);
+  const schedule=active.filter(r=>r.running).sort((a,b)=>cmp(a.vp,b.vp)||cmp(a.dev,b.dev)||cmp(a.start,b.start)||cmp(a.t.id,b.t.id));
+  const days=Array.from({length:31},(_,i)=>shift(cfg.to,i-10));
+  const people=unique(deliveries.map(r=>r.dev));
+  const names=unique([...devs.map(d=>d.name.trim()),...active.filter(r=>[2,3,4].includes(r.stage)).map(r=>r.assigned)])
+    .filter(n=>n&&n!=='DEV a alocar'&&(!cfg.ba.includes(n)||active.some(r=>r.assigned===n&&[3,4].includes(r.stage))));
+  const capacity=[...names,'DEV a alocar'].map(name=>{
+    const c=counts(active.filter(r=>r.assigned===name));
+    return {name,execution:c[3],queue:c[2],blocks:c[4]};
+  });
+  return {coe,blocked,schedule,people,days,capacity};
+}
 type Cell = string | number;
 export function hubWorkbook(data:Data,cfg:Config,devs:Developer[]) {
   const book = XLSX.utils.book_new();
@@ -75,11 +89,9 @@ export function hubWorkbook(data:Data,cfg:Config,devs:Developer[]) {
     ws['!rows']=[{hpt:24}];
     XLSX.utils.book_append_sheet(book,ws,name);
   };
-  const coe=active.filter(r=>r.coe), blocked=active.filter(r=>r.stage===4);
-  const schedule=active.filter(r=>r.running).sort((a,b)=>cmp(a.vp,b.vp)||cmp(a.dev,b.dev)||cmp(a.start,b.start)||cmp(a.t.id,b.t.id));
+  const {coe,blocked,schedule,people,days,capacity}=hubGroups(data,cfg,devs);
   const period=br(cfg.from)+' a '+br(cfg.to);
   const stamp=new Date().toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'});
-  const people=unique(deliveries.map(r=>r.dev));
   sheet('Portfólio',['HUB de RPAs','Quantidade','Referência'],[
     ['Preparação BA',totals[0]+totals[1],'Assessment + Backlog BA'],
     ['Fila DEV',totals[2],'Inclui demandas sem desenvolvedor alocado'],
@@ -105,17 +117,13 @@ export function hubWorkbook(data:Data,cfg:Config,devs:Developer[]) {
   sheet('Comitê CoE',[...head,'Fase','Situação','Solicitante'],coe.map(r=>[...title(r),r.phase,r.step,r.t.requester||'']),[...widths,35,38,30]);
   sheet('Entregas',['Responsável','Total por responsável','Entrega','Chamado','Projeto / melhoria','Tipo','VP','Fonte da data','RPA'],
     deliveries.map(r=>[r.dev,deliveries.filter(x=>x.dev===r.dev).length,br(r.date),r.t.id,r.t.summary,r.t.type,r.vp,r.source,r.t.automationName||'']),[32,25,17,18,68,23,28,32,36]);
-  const days=Array.from({length:31},(_,i)=>shift(cfg.to,i-10));
   sheet('Cronograma',['VP','Dev','Projeto / iniciativa','Chamado','Início','Fim','Status','Datas',...days.map(d=>(d===cfg.to?'▼ ':'')+br(d).slice(0,5))],
     schedule.map(r=>[r.vp,r.dev,r.t.summary,r.t.id,br(r.start),br(r.end),r.t.status,
       !r.start||!r.end?'Incompletas':r.start>r.end?'Invertidas':r.end<days[0]||r.start>days[30]?'Fora da janela':'OK',
       ...days.map(d=>r.start&&r.end&&r.start<=d&&d<=r.end?'████':'')]),[26,30,60,18,15,15,22,21]);
-  const names=unique([...devs.map(d=>d.name.trim()),...active.filter(r=>[2,3,4].includes(r.stage)).map(r=>r.assigned)])
-    .filter(n=>n&&n!=='DEV a alocar'&&(!cfg.ba.includes(n)||active.some(r=>r.assigned===n&&[3,4].includes(r.stage))));
   sheet('Capacidade',['Responsável','Execução','Fila DEV','Bloqueios','Total','Execução | fila | bloqueios'],
-    [...names,'DEV a alocar'].map(n=>{
-      const c=counts(active.filter(r=>r.assigned===n));
-      return [n,c[3],c[2],c[4],c[3]+c[2]+c[4],['█','░','▓'].map((symbol,i)=>symbol.repeat(Math.min(50,c[[3,2,4][i]]))).join('')];
+    capacity.map(({name,execution,queue,blocks})=>{
+      return [name,execution,queue,blocks,execution+queue+blocks,['█','░','▓'].map((symbol,i)=>symbol.repeat(Math.min(50,[execution,queue,blocks][i]))).join('')];
     }),[35,16,16,16,13,58]);
   sheet('Base',[...head,'Gerência / Área','Tipo','Status','Fase','Situação da fase','Grupo','Alocação','Início','Fim','Entrega','Fonte da data','Bloqueio','Descrição'],
     rows.map(r=>[...title(r),area(r.t),r.t.type,r.t.status,r.phase,r.step,r.done?'Entregue':stages[r.stage],r.assigned,br(r.start),br(r.end),br(r.date),r.source,r.t.blocker||'',r.t.description||'']),
@@ -123,7 +131,7 @@ export function hubWorkbook(data:Data,cfg:Config,devs:Developer[]) {
   sheet('Critérios',['HUB de RPAs','Como interpretar'],[
     ['Fonte','Nexus • demandas visíveis em '+stamp+' (Brasília). Nova Automação e Melhoria, exceto canceladas.'],
     ['Período',period+' • filtra entregas. As demais abas mostram a posição atual, sem reconstrução histórica.'],
-    ['VP','Gerência / Área, com os agrupamentos escolhidos na exportação. Veja a Base para conferir.'],
+    ['VP','Campo Gerência / Área do Nexus. Valores vazios aparecem como Sem área.'],
     ['Preparação BA','Assessment e espera pelo CoE, mais Backlog BA, fluxograma e especificação.'],
     ['Fila DEV','Backlog ou fila DEV. BA na fila e demandas sem responsável aparecem como DEV a alocar.'],
     ['Execução','Desenvolvimento, QA, homologação ou produção. Status em andamento também classifica fases desconhecidas.'],
@@ -139,14 +147,27 @@ type Props = {tasks:Task[]; phases:WorkflowPhase[]; devs:Developer[]};
 export function HubRpas({tasks,phases,devs}:Props) {
   const today=local(new Date());
   const monday=shift(today,-((new Date(today+'T00:00:00Z').getUTCDay()+6)%7));
-  const [cfg,set]=useState<Config>({from:monday,to:shift(monday,4),areas:{},ba:[]});
+  const [cfg,set]=useState<Config>({from:monday,to:shift(monday,4),ba:[]});
   const [error,setError]=useState('');
   const data=useMemo(()=>hubData(tasks,phases,cfg),[tasks,phases,cfg]);
   const valid=cfg.from && cfg.to && cfg.from<=cfg.to && cfg.from>='1900-01-01' && cfg.to<='9999-12-01';
   const names=unique([...devs.map(d=>d.name.trim()),...data.active.map(r=>r.dev)]).filter(n=>n&&n!=='Sem responsável');
-  const areas=unique(data.active.map(r=>area(r.t)).concat(data.deliveries.map(r=>area(r.t))));
   const changeWeek=(offset:number)=>set({...cfg,from:shift(monday,offset),to:shift(monday,offset+4)});
   const field='block mt-1 w-full min-w-0 rounded-lg border border-slate-600 bg-slate-950 p-2 text-sm text-white';
+  const [creating,setCreating]=useState(false);
+  const downloadPpt=async()=>{
+    if (!valid || creating) return;
+    setCreating(true);
+    setError('');
+    try {
+      const {buildHubPpt}=await import('./HubRpasPpt');
+      const deck=buildHubPpt(data,cfg,hubGroups(data,cfg,devs));
+      await deck.writeFile({fileName:'HUB_RPAs_'+cfg.from+'_'+cfg.to+'.pptx',compression:true});
+    } catch (err) {
+      console.error('HUB de RPAs • PowerPoint',err);
+      setError('Falha ao gerar o PowerPoint. Confira o período e tente novamente.');
+    } finally { setCreating(false); }
+  };
   const download=()=>{
     if (!valid) return;
     setError('');
@@ -157,8 +178,11 @@ export function HubRpas({tasks,phases,devs}:Props) {
   return <section className="rounded-2xl border border-indigo-500/40 bg-slate-800 p-5 space-y-4">
     <div className="flex flex-wrap justify-between items-center gap-3">
       <div><h3 className="text-lg font-bold text-white">HUB de RPAs</h3>
-        <p className="text-xs text-slate-300">Portfólio atual, cronograma, capacidade e entregas de projetos e melhorias.</p></div>
+        <p className="text-xs text-slate-300">Portfólio, cronograma, capacidade e entregas. A VP corresponde ao campo Gerência / Área.</p></div>
+      <div className="flex flex-wrap gap-2">
+      <button type="button" disabled={!valid||creating} onClick={downloadPpt} className="bg-orange-700 hover:bg-orange-600 rounded-lg px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">{creating?'Gerando PowerPoint…':'Baixar PowerPoint (.pptx)'}</button>
       <button type="button" disabled={!valid} onClick={download} className="bg-emerald-700 hover:bg-emerald-600 rounded-lg px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">Baixar Excel · 9 abas</button>
+      </div>
     </div>
     <div className="flex flex-wrap gap-3 items-end text-xs text-slate-300">
       <label>Entregas de<input type="date" className={field} value={cfg.from} onChange={e=>set({...cfg,from:e.target.value})}/></label>
@@ -175,10 +199,7 @@ export function HubRpas({tasks,phases,devs}:Props) {
         </strong></div>)}
     </div>
     {data.totals[5]>0 && <p className="text-xs text-amber-300">Demandas com fase a revisar na aba Base: {data.totals[5]}</p>}
-    <details className="text-sm text-slate-200"><summary className="cursor-pointer text-indigo-300">Configurar VPs e responsáveis BA para este relatório</summary>
-      <p className="text-xs my-3">Por padrão, cada Gerência / Área é uma VP. Use o mesmo nome para agrupar áreas. Os ajustes valem até sair da tela.</p>
-      <div className="grid gap-3 md:grid-cols-3">{areas.map(n=><label key={n} className="text-xs">{n}
-        <input className={field} placeholder={n} value={cfg.areas[n]||''} onChange={e=>set({...cfg,areas:{...cfg.areas,[n]:e.target.value}})}/></label>)}</div>
+    <details className="text-sm text-slate-200"><summary className="cursor-pointer text-indigo-300">Configurar responsáveis BA</summary>
       <p className="text-xs my-3">Selecione quem atua como BA. As demandas dessas pessoas na fila DEV entram em “DEV a alocar”.</p>
       <div className="flex flex-wrap gap-3">{names.map(n=><label key={n} className="text-xs flex gap-2 items-center">
         <input type="checkbox" checked={cfg.ba.includes(n)} onChange={e=>set({...cfg,ba:e.target.checked?[...cfg.ba,n]:cfg.ba.filter(x=>x!==n)})}/>{n}</label>)}</div>
