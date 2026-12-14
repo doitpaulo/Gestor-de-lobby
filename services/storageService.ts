@@ -8,6 +8,7 @@ import {
   Sprint, 
   SprintTask,
   HistoryEntry,
+  normalizeTaskHistory,
   getTaskSprintId,
   DevOpsConfig, 
   WorkspaceMember,
@@ -1476,7 +1477,7 @@ export const StorageService = {
           ...task,
           sprintId: linkedSprint.id,
           iterationPath: targetPath,
-          history: [...(task.history || []), entry]
+          history: [...normalizeTaskHistory(task.history), entry]
         };
       }
       return task;
@@ -1643,7 +1644,7 @@ export const StorageService = {
         ...task,
         sprintId: finalTargetSprintId || undefined,
         iterationPath: finalTargetSprintId && targetIterationPath ? targetIterationPath : undefined,
-        history: [...(task.history || []), entry]
+        history: [...normalizeTaskHistory(task.history), entry]
       };
       if (finalTargetSprintId === null) {
         updatedTask.sprintId = null as any;
@@ -1704,7 +1705,11 @@ export const StorageService = {
 
     // 9. Commit atomic batch to Firestore Cloud Storage FIRST
     const targetOwnerUid = effectiveUser.workspaceOwnerUid || NEXUS_OWNER_UID;
-    await FirebaseService.updateTasksSprintBatch(targetOwnerUid, taskPatches, targetSprintPatch, otherSprintPatches);
+    const histories = await FirebaseService.updateTasksSprintBatch(targetOwnerUid, taskPatches, targetSprintPatch, otherSprintPatches);
+    for (const task of updatedTasksProjection) {
+      const committed = histories?.get(task.id);
+      if (committed && changingIds.has(task.id)) task.history = committed;
+    }
 
     // 10. Only upon confirmed cloud commit: commit to in-memory state and local cache!
     inMemoryTasks = updatedTasksProjection;
