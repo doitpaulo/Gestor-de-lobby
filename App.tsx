@@ -10069,13 +10069,14 @@ const TaskModal = ({ onScheduleQa, task, developers, allTasks, onClose, onSave, 
 
     return (
         <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center z-50 p-3 sm:p-4">
-            <div className="bg-slate-900 rounded-2xl border border-slate-700 w-full max-w-2xl shadow-2xl shadow-black/60 flex flex-col max-h-[92vh] animate-fade-in">
+            <div className="bg-slate-900 rounded-2xl border border-slate-700 w-full max-w-2xl shadow-2xl shadow-black/60 flex flex-col max-h-[92vh] overflow-hidden animate-fade-in">
                 <div className="p-4 sm:p-5 border-b border-slate-800 flex justify-between items-center bg-slate-900/90 rounded-t-2xl">
                     <h3 className="text-lg sm:text-xl font-bold text-white tracking-tight">{isNewTask ? 'Nova Demanda' : 'Editar Demanda'}</h3>
                     <button onClick={onClose} disabled={isSavingTask} className="text-slate-400 hover:text-white transition-colors p-1.5 rounded-lg hover:bg-slate-800 cursor-pointer">✕</button>
                 </div>
                 
-                <fieldset disabled={isSavingTask} className="min-w-0 min-h-0 p-4 sm:p-6 overflow-y-auto space-y-5 custom-scrollbar">
+                <div className="min-h-0 flex-auto overflow-y-auto overscroll-contain custom-scrollbar">
+                    <fieldset disabled={isSavingTask} className="min-w-0 p-4 sm:p-6 space-y-5">
                     {/* Error Banner if validation fails */}
                     {Object.keys(formErrors).length > 0 && (
                         <div className="p-3 bg-rose-950/60 border border-rose-500/50 rounded-xl text-rose-300 text-xs space-y-1">
@@ -10850,7 +10851,8 @@ const TaskModal = ({ onScheduleQa, task, developers, allTasks, onClose, onSave, 
         </div>
     </div>
 )}
-</fieldset>
+                    </fieldset>
+                </div>
             {syncError && <p role="alert" className="px-5 pb-3 text-sm text-rose-400">{syncError}</p>}
 {Object.keys(formErrors).length > 0 && (
     <p role="alert" className="px-5 pb-3 text-sm text-rose-400">{Object.values(formErrors)[0]}</p>
