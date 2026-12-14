@@ -935,8 +935,10 @@ router.post("/devops/story-options", async (req: express.Request, res: express.R
   res.set("Cache-Control", "private, no-store");
   try {
     const { organization, project, pat, kind, uid } = req.body;
-    const story = kind === "Incidente" ? "Sustentação" : kind === "Melhoria" ? "Melhoria" : "";
-    if (!story) return res.status(400).json({ error: "Tipo inválido." });
+    const epic = kind === "Nova Automação";
+    const story = kind === "Incidente" || kind === "Agendamento de Execução" ? "Sustentação"
+      : kind === "Melhoria" || kind === "Demanda Interna" ? "Melhoria" : "";
+    if (!epic && !story) return res.status(400).json({ error: "Tipo inválido." });
     const saved = readDevOpsConfig();
     const shared = !pat || String(pat).includes("••••");
     // A shared credential must never be redirected to a caller-supplied project.
@@ -981,12 +983,14 @@ router.post("/devops/story-options", async (req: express.Request, res: express.R
       }
       return result;
     };
+    const filter = epic ? "[System.WorkItemType] = 'Epic'"
+      : "[System.WorkItemType] = 'User Story' AND [System.Title] CONTAINS '" + story + "'";
     const stories: any[] = [];
     let lastId = 0;
     while (true) {
       const page = await post("wiql?$top=1000&api-version=7.1", {
-        query: "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.WorkItemType] = 'User Story' AND [System.Title] CONTAINS '" +
-          story + "' AND [System.Id] > " + lastId + " ORDER BY [System.Id] ASC"
+        query: "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND " +
+          filter + " AND [System.Id] > " + lastId + " ORDER BY [System.Id] ASC"
       });
       const ids = page.workItems.map((item: { id: number }) => item.id);
       stories.push(...await items(ids));
@@ -994,6 +998,11 @@ router.post("/devops/story-options", async (req: express.Request, res: express.R
       const next = ids[ids.length - 1];
       if (!Number.isSafeInteger(next) || next <= lastId) throw new Error("Page");
       lastId = next;
+    }
+    if (epic) {
+      const options = stories.filter(item => item.fields["System.WorkItemType"] === "Epic")
+        .map(item => ({ id: String(item.id), feature: String(item.fields["System.Title"]), title: "" }));
+      return res.json(options.sort((a, b) => a.feature.localeCompare(b.feature, "pt-BR", { numeric: true })));
     }
     const parents = [...new Set<number>(stories.map(s => s.fields["System.Parent"]).filter(Number.isSafeInteger))];
     const features = new Map((await items(parents)).filter(f => f.fields["System.WorkItemType"] === "Feature").map(f => [f.id, f.fields]));
@@ -1171,29 +1180,14 @@ router.post("/devops/create-task", async (req: express.Request, res: express.Res
 });
 
 // API Route: Create Complete Feature Lifecycle Structure for New Automation
-router.post("/devops/create-structure", async (req: express.Request, res: express.Response) => {
-  try {
-    const { organization, project, pat, epicId, projectName, iterationPath } = req.body;
-
-    const savedConfig = readDevOpsConfig();
-    const org = String(organization || savedConfig.organization || "").trim();
-    const proj = String(project || savedConfig.project || "").trim();
-    const token = (pat && !String(pat).includes("••••")) ? String(pat).trim() : String(savedConfig.pat || "").trim();
-    const epic = String(epicId || "").trim();
-    const name = String(projectName || "").trim();
-    const cleanIteration = iterationPath && String(iterationPath).trim() ? String(iterationPath).trim() : (savedConfig.defaultIterationPath || undefined);
-
-    if (!org || !proj || !token || !epic || !name) {
-      res.status(400).json({ error: "Missing required DevOps fields (organization, project, pat, epicId, projectName)" });
-      return;
-    }
-
+async function createAutomationStructure(org: string, proj: string, token: string, epic: string, name: string, cleanIteration?: string) {
+    if (!/^[1-9]\d*$/.test(epic)) throw new Error("Informe um ID de Epic válido.");
     const headers = getDevOpsHeaders(token);
 
     // Helper function to create standard work item
     async function createWorkItem(type: string, title: string, parentId?: string | number, tag?: string) {
       const typeFormatted = encodeURIComponent(type);
-      const url = `https://dev.azure.com/${org}/${proj}/_apis/wit/workitems/$${typeFormatted}?api-version=7.0`;
+      const url = `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(proj)}/_apis/wit/workitems/$${typeFormatted}?api-version=7.0`;
 
       const body: any[] = [
         {
@@ -1226,7 +1220,7 @@ router.post("/devops/create-structure", async (req: express.Request, res: expres
           "path": "/relations/-",
           "value": {
             "rel": "System.LinkTypes.Hierarchy-Reverse",
-            "url": `https://dev.azure.com/${org}/_apis/wit/workItems/${parentId}`
+            "url": `https://dev.azure.com/${encodeURIComponent(org)}/_apis/wit/workItems/${parentId}`
           }
         });
       }
@@ -1325,7 +1319,7 @@ router.post("/devops/create-structure", async (req: express.Request, res: expres
       "Nº Chamado | Melhoria da automação"
     ]);
 
-    res.json({
+    return {
       success: true,
       featureId,
       iterationPath: cleanIteration || undefined,
@@ -1338,7 +1332,27 @@ router.post("/devops/create-structure", async (req: express.Request, res: expres
         sustentation: us6,
         improvement: us7
       }
-    });
+    };
+}
+
+router.post("/devops/create-structure", async (req: express.Request, res: express.Response) => {
+  try {
+    const { organization, project, pat, epicId, projectName, iterationPath } = req.body;
+
+    const savedConfig = readDevOpsConfig();
+    const org = String(organization || savedConfig.organization || "").trim();
+    const proj = String(project || savedConfig.project || "").trim();
+    const token = (pat && !String(pat).includes("••••")) ? String(pat).trim() : String(savedConfig.pat || "").trim();
+    const epic = String(epicId || "").trim();
+    const name = String(projectName || "").trim();
+    const cleanIteration = iterationPath && String(iterationPath).trim() ? String(iterationPath).trim() : (savedConfig.defaultIterationPath || undefined);
+
+    if (!org || !proj || !token || !epic || !name) {
+      res.status(400).json({ error: "Missing required DevOps fields (organization, project, pat, epicId, projectName)" });
+      return;
+    }
+
+    res.json(await createAutomationStructure(org, proj, token, epic, name, cleanIteration));
   } catch (error: any) {
     res.status(500).json({ error: error.message || "Internal Server Error in Structure Creation" });
   }
@@ -2003,25 +2017,18 @@ router.post("/ai/tasks", validateAIAgentKey, async (req: express.Request, res: e
       if (devopsConfig.isActive && devopsConfig.pat && devopsConfig.organization && devopsConfig.project) {
         try {
           if (type === "Nova Automação" && devopsEpicId) {
-            const structureUrl = `https://dev.azure.com/${devopsConfig.organization}/${devopsConfig.project}/_apis/wit/workitems/$Feature?api-version=7.0`;
-            const featBody: any[] = [
-              { "op": "add", "path": "/fields/System.Title", "value": `N/A | ${newTask.summary}` },
-              { "op": "add", "path": "/relations/-", "value": { "rel": "System.LinkTypes.Hierarchy-Reverse", "url": `https://dev.azure.com/${devopsConfig.organization}/_apis/wit/workItems/${devopsEpicId}` } }
-            ];
-            if (newTask.iterationPath) {
-              featBody.push({ "op": "add", "path": "/fields/System.IterationPath", "value": newTask.iterationPath });
-            }
-            const featRes = await fetch(structureUrl, { method: "POST", headers: getDevOpsHeaders(devopsConfig.pat), body: JSON.stringify(featBody) });
-            if (featRes.ok) {
-              const featData = await featRes.json() as { id: number };
-              newTask.devopsFeatureId = String(featData.id);
-              devopsSyncResult = { success: true, featureId: featData.id };
-            }
-          } else if ((type === "Incidente" || type === "Melhoria" || type === "Demanda Interna") && devopsUserStoryId) {
+            const structure = await createAutomationStructure(
+              devopsConfig.organization, devopsConfig.project, devopsConfig.pat,
+              String(devopsEpicId).trim(), newTask.automationName?.trim() || newTask.summary,
+              newTask.iterationPath || devopsConfig.defaultIterationPath || undefined
+            );
+            newTask.devopsFeatureId = String(structure.featureId);
+            devopsSyncResult = structure;
+          } else if ((type === "Incidente" || type === "Agendamento de Execução" || type === "Melhoria" || type === "Demanda Interna") && devopsUserStoryId) {
             const taskUrl = `https://dev.azure.com/${devopsConfig.organization}/${devopsConfig.project}/_apis/wit/workitems/$Task?api-version=7.0`;
             const taskBody: any[] = [
               { "op": "add", "path": "/fields/System.Title", "value": `${newTask.id} - ${newTask.summary}` },
-              { "op": "add", "path": "/fields/System.Tags", "value": type === "Incidente" ? "Sustentação" : type === "Demanda Interna" ? "Demanda Interna" : "Melhoria" },
+              { "op": "add", "path": "/fields/System.Tags", "value": type === "Incidente" || type === "Agendamento de Execução" ? "Sustentação" : "Melhoria" },
               { "op": "add", "path": "/relations/-", "value": { "rel": "System.LinkTypes.Hierarchy-Reverse", "url": `https://dev.azure.com/${devopsConfig.organization}/_apis/wit/workItems/${devopsUserStoryId}` } }
             ];
             if (newTask.iterationPath) {
