@@ -9656,6 +9656,7 @@ const StoryPicker = ({ kind, value, choose }: { kind: string; value: string; cho
     const [error, setError] = useState('');
     const [loading, setLoading] = useState(false);
     const [revision, refresh] = useState(0);
+    useEffect(() => { setOptions([]); setQuery(''); setError(''); }, [kind]);
     const category = kind === 'Incidente' ? 'Sustentação' : 'Melhoria';
     useEffect(() => {
         if (!open) return;
@@ -10697,7 +10698,7 @@ const TaskModal = ({ onScheduleQa, task, developers, allTasks, onClose, onSave, 
                 <div className="space-y-3">
                     <div>
                         {(formData.type === 'Incidente' || formData.type === 'Melhoria') && (
-                            <StoryPicker key={formData.type} kind={formData.type} value={formData.devopsUserStoryId || ''}
+                            <StoryPicker kind={formData.type} value={formData.devopsUserStoryId || ''}
                                 choose={id => setFormData(prev => ({ ...prev, devopsUserStoryId: id }))} />
                         )}
                         <label htmlFor="task-devopsUserStoryId" className="block text-[11px] text-slate-400 mb-1 font-bold uppercase tracking-wider">ID da User Story · seleção ou digitação manual</label>
