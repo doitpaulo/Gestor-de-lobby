@@ -1,3 +1,4 @@
+import { HubRpas } from './HubRpas';
 
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
@@ -5675,7 +5676,11 @@ const ReportsView = ({
                 </button>
             </div>
 
-            {/* SEÇÃO PRINCIPAL: OPÇÕES DE RELATÓRIO PARA BAIXAR (TODOS OS 10 RELATÓRIOS EXISTENTES + NOVA OPÇÃO DE ENVIOS & CUSTOS) */}
+            {(activeReportTab === 'downloads' || activeReportTab === 'all') && (
+            <HubRpas tasks={tasks} phases={workflowConfig} devs={devs} />
+          )}
+
+          {/* SEÇÃO PRINCIPAL: OPÇÕES DE RELATÓRIO PARA BAIXAR (TODOS OS 10 RELATÓRIOS EXISTENTES + NOVA OPÇÃO DE ENVIOS & CUSTOS) */}
             {(activeReportTab === 'downloads' || activeReportTab === 'all') && (
                 <div className="space-y-4">
                     <div className="bg-slate-850/80 p-4 rounded-xl border border-slate-750 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
