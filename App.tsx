@@ -9653,15 +9653,39 @@ const TaskModal = ({ onScheduleQa, task, developers, allTasks, onClose, onSave, 
     const [syncError, setSyncError] = useState<string | null>(null);
     const taskHistory = normalizeTaskHistory(formData.history);
 
-    const handleDevOpsSync = async () => {
+    // Called only by the editor, after the parent validates the ticket against all tasks.
+    const prepareDevOps = async (draft: Task) => {
         const config = StorageService.getDevOpsConfig();
-        if (!config.isActive || !config.pat || !config.organization || !config.project) {
-            alert("A integração do Azure DevOps não está configurada ou ativa. Vá em 'Meu Perfil' para configurar.");
-            return;
-        }
-
-        setIsSyncing(true);
+        const linked = draft.devopsFeatureId?.trim();
+        const automation = draft.type === 'Nova Automação';
+        const parentId = (automation ? draft.devopsEpicId : draft.devopsUserStoryId)?.trim();
+        const label = automation ? 'Epic' : 'User Story';
         setSyncError(null);
+        if (!linked && !parentId) {
+            if (!window.confirm('O ID da ' + label + ' está em branco. Deseja salvar apenas no Nexus, sem sincronizar com o Azure DevOps?')) {
+                document.getElementById(automation ? 'task-devopsEpicId' : 'task-devopsUserStoryId')?.focus();
+                return null;
+            }
+            return { task: draft, skipSync: true };
+        }
+        if (!config.isActive || !config.pat || !config.organization || !config.project) {
+            return window.confirm('Integração do Azure DevOps inativa ou incompleta. Deseja salvar apenas no Nexus, sem sincronizar?')
+                ? { task: draft, skipSync: true } : null;
+        }
+        if (linked) return { task: draft, skipSync: false };
+        if (!parentId || !/^[1-9]\d*$/.test(parentId)) {
+            setSyncError('Informe um ID numérico válido para a ' + label + '.');
+            return null;
+        }
+        const formData = { ...draft, ...(automation ? { devopsEpicId: parentId } : { devopsUserStoryId: parentId }) };
+        const rememberLink = (id: unknown) => {
+            const devopsFeatureId = String(id);
+            if (!/^[1-9]\d*$/.test(devopsFeatureId)) throw new Error('O DevOps não retornou um ID válido.');
+            // Keep the link for retries if the subsequent Nexus write fails.
+            setFormData(prev => ({ ...prev, devopsFeatureId }));
+            return { task: { ...formData, devopsFeatureId }, skipSync: false };
+        };
+        setIsSyncing(true);
         setSyncLog(["Iniciando integração com o Azure DevOps..."]);
 
         try {
@@ -9702,17 +9726,17 @@ const TaskModal = ({ onScheduleQa, task, developers, allTasks, onClose, onSave, 
                     ...prev,
                     `✔ Feature criada com sucesso | ID ${data.featureId} | N/A | ${formData.automationName || formData.summary}`,
                     formData.iterationPath ? `✔ Iteration Path aplicado: ${formData.iterationPath}` : '',
-                    `✔ User Story 'Preparação Comitê CoE' criada | ID ${data.userStories.coe}`,
-                    `✔ User Story 'Fluxograma do Processo' criada | ID ${data.userStories.flowchart}`,
-                    `✔ User Story 'Especificação do Processo' criada | ID ${data.userStories.specification}`,
-                    `✔ User Story 'Desenvolvimento' criada | ID ${data.userStories.development}`,
-                    `✔ User Story 'QA Homologação' criada | ID ${data.userStories.qa}`,
-                    `✔ User Story 'Sustentação' criada | ID ${data.userStories.sustentation}`,
-                    `✔ User Story 'Melhoria' criada | ID ${data.userStories.improvement}`,
+                    `✔ User Story 'Preparação Comitê CoE' criada | ID ${data.userStories?.coe}`,
+                    `✔ User Story 'Fluxograma do Processo' criada | ID ${data.userStories?.flowchart}`,
+                    `✔ User Story 'Especificação do Processo' criada | ID ${data.userStories?.specification}`,
+                    `✔ User Story 'Desenvolvimento' criada | ID ${data.userStories?.development}`,
+                    `✔ User Story 'QA Homologação' criada | ID ${data.userStories?.qa}`,
+                    `✔ User Story 'Sustentação' criada | ID ${data.userStories?.sustentation}`,
+                    `✔ User Story 'Melhoria' criada | ID ${data.userStories?.improvement}`,
                     `🎉 Estrutura de Ciclo de Vida do Projeto criada e vinculada com sucesso no DevOps!`
                 ].filter(Boolean));
 
-                setFormData(prev => ({ ...prev, devopsFeatureId: String(data.featureId) }));
+                return rememberLink(data.featureId);
             } else {
                 // Incidente ou Melhoria
                 if (!formData.devopsUserStoryId) {
@@ -9766,105 +9790,16 @@ const TaskModal = ({ onScheduleQa, task, developers, allTasks, onClose, onSave, 
                     `🎉 Task vinculada ao Azure DevOps com sucesso!`
                 ]);
 
-                setFormData(prev => ({ ...prev, devopsFeatureId: String(data.id) }));
+                return rememberLink(data.id);
             }
         } catch (err: any) {
-            setSyncError(err.message || "Erro de Sincronização.");
-            setSyncLog(prev => [...prev, `❌ ERRO: ${err.message || "Erro desconhecido."}`]);
+            setSyncError((err.message || 'Falha na criação.') + ' A demanda não foi salva. Confira o DevOps antes de tentar novamente.');
+            return null;
         } finally {
             setIsSyncing(false);
         }
     };
 
-    const handleDevOpsUpdate = async () => {
-        const config = StorageService.getDevOpsConfig();
-        if (!config.isActive || !config.pat || !config.organization || !config.project) {
-            alert("A integração do Azure DevOps não está configurada ou ativa. Vá em 'Meu Perfil' para configurar.");
-            return;
-        }
-
-        setIsSyncing(true);
-        setSyncError(null);
-        setSyncLog(["Iniciando atualização do item no Azure DevOps..."]);
-
-        try {
-            const estHours = roundPlanningHours(parseDuration(formData.estimatedTime || '0h'));
-            const actHours = roundPlanningHours(parseDuration(formData.actualTime || '0h'));
-
-            const res = await fetch('/api/devops/update-task', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    organization: config.organization,
-                    project: config.project,
-                    pat: config.pat,
-                    id: formData.devopsFeatureId,
-                    title: `${formData.id || 'N/A'} - ${formData.summary}`,
-                    status: formData.status,
-                    estimate: estHours,
-                    completed: actHours,
-                    ...(formData.startDate ? { startDate: formData.startDate } : {}),
-                    ...(formData.endDate ? { endDate: formData.endDate } : {}),
-                    ...(config.startDateField ? { startDateField: config.startDateField } : {}),
-                    ...(config.targetDateField ? { targetDateField: config.targetDateField } : {}),
-                    assignee: formData.assignee || undefined,
-                    iterationPath: formData.iterationPath || config.defaultIterationPath || undefined
-                })
-            });
-
-            const responseText = await res.text();
-            let data: any;
-            try {
-                data = JSON.parse(responseText);
-            } catch (e) {
-                if (responseText.includes("FUNCTION_INVOCATION_FAILED")) {
-                    throw new Error(`Falha de inicialização na função do servidor (Status 500 FUNCTION_INVOCATION_FAILED). Assegure-se de que o deploy contenha as correções recentes.`);
-                }
-                throw new Error(`Resposta do servidor não pôde ser interpretada como JSON (Status ${res.status}): ${responseText.substring(0, 200)}...`);
-            }
-
-            if (!res.ok) {
-                throw new Error(data.error || "Erro ao atualizar item no Azure DevOps.");
-            }
-
-            let successMsg = `✔ Item atualizado com sucesso no DevOps!`;
-            if (data.warning) {
-                successMsg += ` (${data.warning})`;
-            }
-
-            setSyncLog(prev => [
-                ...prev,
-                `✔ Título: ${formData.id || 'N/A'} - ${formData.summary}`,
-                `✔ Status/Estado: ${formData.status}`,
-                formData.iterationPath ? `✔ Iteration Path: ${formData.iterationPath}` : '',
-                `✔ Horas Estimadas: ${estHours}h | Horas Realizadas: ${actHours}h`,
-                ...(Array.isArray(data.appliedDateFields) && data.appliedDateFields.length > 0 ? [`✔ Datas sincronizadas: ${data.appliedDateFields.join(', ')}`] : []),
-                `✔ Responsável: ${formData.assignee || 'Sem Atribuição'}`,
-                `🎉 ${successMsg}`
-            ].filter(Boolean));
-
-            // Add history entry to formData
-            setFormData(prev => ({
-                ...prev,
-                history: [
-                    ...normalizeTaskHistory(prev.history),
-                    {
-                        id: Math.random().toString(36).substr(2, 9),
-                        date: new Date().toISOString(),
-                        user: 'Sistema (DevOps)',
-                        action: `Sincronizou alterações de título, status (${formData.status}), horas (${estHours}h est. / ${actHours}h real) e dev (${formData.assignee || 'nenhum'}) no DevOps ID ${formData.devopsFeatureId}`
-                    }
-                ]
-            }));
-
-            alert("Item atualizado no Azure DevOps com sucesso!");
-        } catch (err: any) {
-            setSyncError(err.message || "Erro de Sincronização.");
-            setSyncLog(prev => [...prev, `❌ ERRO: ${err.message || "Erro desconhecido."}`]);
-        } finally {
-            setIsSyncing(false);
-        }
-    };
 
     const [formErrors, setFormErrors] = useState<{ [key: string]: string }>({});
     const [planningDriver, setPlanningDriver] = useState<PlanningDriver | undefined>(undefined);
@@ -10056,7 +9991,7 @@ const TaskModal = ({ onScheduleQa, task, developers, allTasks, onClose, onSave, 
                 ...formData,
                 id: (formData.id || '').trim(),
                 summary: (formData.summary || '').trim()
-            });
+            }, prepareDevOps);
         } finally {
             savingTask.current = false;
             setIsSavingTask(false);
@@ -10140,7 +10075,7 @@ const TaskModal = ({ onScheduleQa, task, developers, allTasks, onClose, onSave, 
                     <button onClick={onClose} disabled={isSavingTask} className="text-slate-400 hover:text-white transition-colors p-1.5 rounded-lg hover:bg-slate-800 cursor-pointer">✕</button>
                 </div>
                 
-                <div className="p-4 sm:p-6 overflow-y-auto space-y-5 custom-scrollbar">
+                <fieldset disabled={isSavingTask} className="min-w-0 min-h-0 p-4 sm:p-6 overflow-y-auto space-y-5 custom-scrollbar">
                     {/* Error Banner if validation fails */}
                     {Object.keys(formErrors).length > 0 && (
                         <div className="p-3 bg-rose-950/60 border border-rose-500/50 rounded-xl text-rose-300 text-xs space-y-1">
@@ -10639,19 +10574,11 @@ const TaskModal = ({ onScheduleQa, task, developers, allTasks, onClose, onSave, 
                             </span>
                         </div>
                         <p className="text-[11px] text-slate-400">
-                            Esta demanda já possui um Work Item criado no Azure DevOps. Ao alterar Título, Status, Horas (Estimada/Real) ou Responsável, clique abaixo para sincronizar as mudanças no painel oficial do DevOps.
+                                Ao salvar as alterações, o Nexus atualizará este item no Azure DevOps.
                         </p>
                         <div className="flex gap-2">
                             <Button 
-                                onClick={handleDevOpsUpdate} 
-                                disabled={isSyncing} 
-                                variant="secondary" 
-                                className="flex-1 text-xs py-2 bg-sky-900 hover:bg-sky-800 text-white border-none flex items-center justify-center gap-1.5 font-bold"
-                            >
-                                {isSyncing ? "Atualizando no DevOps..." : "🔄 Sincronizar / Atualizar no DevOps"}
-                            </Button>
-                            <Button 
-                                onClick={() => { if (window.confirm("Deseja desvincular o ID atual? Se fizer isso, poderá vincular a uma nova User Story/Epic.")) setFormData(p => ({ ...p, devopsFeatureId: undefined })); }}
+                                onClick={() => { if (window.confirm("Deseja desvincular o ID atual? Se fizer isso, poderá vincular a uma nova User Story/Epic.")) setFormData(p => ({ ...p, devopsFeatureId: undefined, devopsEpicId: undefined, devopsUserStoryId: undefined })); }}
                                 variant="danger" 
                                 className="text-xs px-2 py-2 bg-rose-950 hover:bg-rose-900 text-rose-300 border-none flex items-center justify-center"
                                 title="Desvincular item"
@@ -10675,16 +10602,8 @@ const TaskModal = ({ onScheduleQa, task, developers, allTasks, onClose, onSave, 
                                 placeholder="Insira o ID da Epic (ex: 2841)" 
                                 className="flex-1 bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-xs text-white focus:ring-2 focus:ring-indigo-500 outline-none font-mono" 
                             />
-                            <Button 
-                                onClick={handleDevOpsSync} 
-                                disabled={isSyncing || !formData.devopsEpicId} 
-                                variant="secondary" 
-                                className="text-xs px-3 whitespace-nowrap bg-sky-900 hover:bg-sky-800 text-white border-none py-2"
-                            >
-                                {isSyncing ? "Gerando Ciclo..." : "🚀 Criar Estrutural"}
-                            </Button>
                         </div>
-                        <p className="text-[10px] text-slate-500 mt-1">Cria automaticamente a Feature e todas as User Stories e Tasks do ciclo de vida RPA.</p>
+                            <p className="mt-2 text-xs text-slate-400">Ao salvar com o ID da Epic, o Nexus criará a Feature e as User Stories.</p>
                     </div>
                 </div>
             ) : (
@@ -10701,16 +10620,8 @@ const TaskModal = ({ onScheduleQa, task, developers, allTasks, onClose, onSave, 
                                 placeholder="Insira o ID da User Story (ex: 2950)" 
                                 className="flex-1 bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-xs text-white focus:ring-2 focus:ring-indigo-500 outline-none font-mono" 
                             />
-                            <Button 
-                                onClick={handleDevOpsSync} 
-                                disabled={isSyncing || !formData.devopsUserStoryId} 
-                                variant="secondary" 
-                                className="text-xs px-3 whitespace-nowrap bg-sky-900 hover:bg-sky-800 text-white border-none py-2"
-                            >
-                                {isSyncing ? "Criando Task..." : "⚡ Criar Task"}
-                            </Button>
                         </div>
-                        <p className="text-[10px] text-slate-500 mt-1">Cria uma Task vinculada sob a User Story e adiciona a tag ({formData.type === 'Incidente' ? 'Sustentação' : formData.type === 'Demanda Interna' ? 'Demanda Interna' : 'Melhoria'}).</p>
+                            <p className="mt-2 text-xs text-slate-400">Ao salvar com o ID da User Story, o Nexus criará e vinculará a Task.</p>
                     </div>
                 </div>
             )}
@@ -10749,11 +10660,6 @@ const TaskModal = ({ onScheduleQa, task, developers, allTasks, onClose, onSave, 
                 </div>
             )}
 
-            {syncError && (
-                <div className="text-xs text-rose-400 font-medium bg-rose-950/10 border border-rose-500/20 p-2.5 rounded-lg">
-                    {syncError}
-                </div>
-            )}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-900/50 p-4 rounded-xl border border-slate-700">
@@ -10944,7 +10850,8 @@ const TaskModal = ({ onScheduleQa, task, developers, allTasks, onClose, onSave, 
         </div>
     </div>
 )}
-</div>
+</fieldset>
+            {syncError && <p role="alert" className="px-5 pb-3 text-sm text-rose-400">{syncError}</p>}
 {Object.keys(formErrors).length > 0 && (
     <p role="alert" className="px-5 pb-3 text-sm text-rose-400">{Object.values(formErrors)[0]}</p>
 )}
@@ -10960,7 +10867,7 @@ const TaskModal = ({ onScheduleQa, task, developers, allTasks, onClose, onSave, 
         </Button>
         {canEdit && (
             <Button onClick={handleSaveTask} disabled={isSavingTask}>
-                {isSavingTask ? 'Salvando…' : 'Salvar Alterações'}
+                {isSyncing ? 'Criando no DevOps…' : isSavingTask ? 'Salvando…' : 'Salvar Alterações'}
             </Button>
         )}
     </div>
@@ -12495,7 +12402,10 @@ export default function App() {
     };
   };
   const handleCreateTask = () => setEditingTask({ id: '', type: 'Incidente', summary: '', description: '', priority: '3 - Moderada', status: 'Novo', assignee: null, estimatedTime: '', actualTime: '', startDate: '', endDate: '', projectPath: '', automationName: '', managementArea: '', fteValue: undefined, createdAt: '', requester: user?.name || 'Manual', projectData: { currentPhaseId: '1', phaseStatus: 'Não Iniciado', completedActivities: [] }, blocker: '', hasCost: false, dispatchCount: undefined, costValue: undefined });
-  const handleTaskUpdate = async (updatedTask: Task) => {
+  const handleTaskUpdate = async (
+    updatedTask: Task,
+    prepareDevOps?: (draft: Task) => Promise<{ task: Task; skipSync: boolean } | null>
+  ) => {
     if (!user) return; 
     const cleanId = (updatedTask.id || '').trim();
     if (!cleanId) { 
@@ -12600,6 +12510,13 @@ export default function App() {
         finalTask.history = [{ id: Math.random().toString(36).substr(2, 9), date: new Date().toISOString(), user: user.name, action: 'Tarefa criada manualmente' }]; 
     } 
 
+    let skipSync = false;
+    if (prepareDevOps) {
+        const prepared = await prepareDevOps(finalTask);
+        if (!prepared) return;
+        finalTask = prepared.task;
+        skipSync = prepared.skipSync;
+    }
     try {
         const savedTasks = await StorageService.saveTask(finalTask, workspaceUid, oldId || undefined, isLocalGuest);
         setTasks(savedTasks);
@@ -12630,7 +12547,7 @@ export default function App() {
     }
 
     // Sync with Azure DevOps if linked
-    if (finalTask.devopsFeatureId) {
+    if (!skipSync && finalTask.devopsFeatureId) {
         const config = StorageService.getDevOpsConfig();
         if (config.isActive && config.pat && config.organization && config.project) {
             const estHours = roundPlanningHours(parseDuration(finalTask.estimatedTime || '0h'));
@@ -12650,7 +12567,7 @@ export default function App() {
                 ...(config.startDateField ? { startDateField: config.startDateField } : {}),
                 ...(config.targetDateField ? { targetDateField: config.targetDateField } : {}),
                 assignee: finalTask.assignee || undefined,
-                iterationPath: finalTask.iterationPath || undefined
+                iterationPath: finalTask.iterationPath || config.defaultIterationPath || undefined
             });
 
             const sendDevOpsUpdate = async (attempt = 0): Promise<Response> => {
