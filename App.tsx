@@ -1,3 +1,4 @@
+import { Appearance, AppearanceSettings, DashboardChoice, ThemeTools, useAppearance } from './NexusAppearance';
 import { HubRpas } from './HubRpas';
 
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
@@ -8247,7 +8248,7 @@ const UserProfile = ({ user, setUser, onResetData, onOpenAIAgentApi, tasks = [],
     return (
       <div className="max-w-4xl mx-auto space-y-8 pb-16 animate-fade-in">
         <h2 className="text-2xl font-bold text-white">Meu Perfil e Configurações</h2>
-        
+      <AppearanceSettings />
         {/* User Details */}
         <Card className="space-y-6">
           <div className="flex flex-col md:flex-row gap-6 items-center md:items-start">
@@ -8885,7 +8886,7 @@ const Layout = ({ children, user, onLogout, onGoogleLogin, headerContent, onCrea
   const location = useLocation(); 
   const [isCollapsed, setIsCollapsed] = useState(true);
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
-    const sidebarRef = useRef<HTMLElement>(null);
+  const appearance = useAppearance(user?.id || "guest");
     const toggleRef = useRef<HTMLButtonElement>(null);
     const mobileOpener = useRef<HTMLButtonElement | null>(null);
     const openMobileMenu = (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -8959,7 +8960,8 @@ const Layout = ({ children, user, onLogout, onGoogleLogin, headerContent, onCrea
   const isGuestOrLocal = !user?.email || user.email.includes('convidado') || user.id === 'user-1' || user.id === 'guest-1' || String(user?.id || '').startsWith('guest-');
 
   return (
-    <div className="flex h-screen bg-dark-900 text-slate-200 font-sans overflow-hidden">
+    <Appearance.Provider value={appearance}>
+    <div className={`flex h-screen bg-dark-900 text-slate-200 font-sans overflow-hidden ${appearance.mode === 'classic' ? '' : 'nx-shell nx-' + appearance.mode}`}>
       {/* Mobile Backdrop Overlay */}
       {isMobileDrawerOpen && (
         <div 
@@ -9271,6 +9273,7 @@ const Layout = ({ children, user, onLogout, onGoogleLogin, headerContent, onCrea
 
           {/* Right Area: Action Buttons + Profile Chip + Google / Logout Buttons */}
           <div className="flex items-center gap-1.5 sm:gap-3 flex-shrink-0">
+            <ThemeTools />
             <div className="pointer-events-auto flex items-center">
               {headerContent}
             </div>
@@ -9386,6 +9389,7 @@ const Layout = ({ children, user, onLogout, onGoogleLogin, headerContent, onCrea
         </nav>
       </main>
     </div>
+    </Appearance.Provider>
   );
 };
 
@@ -13513,7 +13517,7 @@ export default function App() {
 
   return (
     <Routes>
-      <Route path="/" element={canAccessModule('dashboard') ? <DashboardView tasks={visibleTasks} devs={devs} onEditTask={setEditingTask} onUpdateTask={handleTaskUpdate} onOpenUpload={() => setIsUploadModalOpen(true)} onCreateTask={handleCreateTask} onOpenNotifications={() => setIsNotificationCenterOpen(true)} user={user!} /> : <Navigate to={defaultAllowedPath} replace />} />
+      <Route path="/" element={canAccessModule('dashboard') ? <DashboardChoice tasks={visibleTasks} phases={workflowConfig} progress={calculateTaskProgress} edit={setEditingTask} reports={canAccessModule('reports')}><DashboardView tasks={visibleTasks} devs={devs} onEditTask={setEditingTask} onUpdateTask={handleTaskUpdate} onOpenUpload={() => setIsUploadModalOpen(true)} onCreateTask={handleCreateTask} onOpenNotifications={() => setIsNotificationCenterOpen(true)} user={user!} /></DashboardChoice> : <Navigate to={defaultAllowedPath} replace />} />
       <Route path="/projects" element={canAccessModule('projects') ? <ProjectFlowView offerQa={offerQa} tasks={visibleTasks} setTasks={setTasks} devs={devs} onEditTask={setEditingTask} user={user!} workflowConfig={workflowConfig} setWorkflowConfig={setWorkflowConfig} sprints={sprints} setSprints={setSprints} syncTaskWithSprints={syncTaskWithSprints} showToast={showToast} /> : <Navigate to={defaultAllowedPath} replace />} />
       <Route path="/esteira" element={canAccessModule('esteira') ? <DocumentPipelineView tasks={visibleTasks} setTasks={setTasks} devs={devs} documentsConfig={documentsConfig} setDocumentsConfig={setDocumentsConfig} user={user!} /> : <Navigate to={defaultAllowedPath} replace />} />
       <Route path="/sprints" element={canAccessModule('sprints') ? <SprintsView tasks={visibleTasks} setTasks={setTasks} sprints={sprints} setSprints={setSprints} devs={devs} user={user!} onEditTask={setEditingTask} showToast={showToast} /> : <Navigate to={defaultAllowedPath} replace />} />
