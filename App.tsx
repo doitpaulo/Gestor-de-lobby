@@ -8887,6 +8887,7 @@ const Layout = ({ children, user, onLogout, onGoogleLogin, headerContent, onCrea
   const [isCollapsed, setIsCollapsed] = useState(true);
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const appearance = useAppearance(user?.id || "guest");
+    const sidebarRef = useRef<HTMLElement>(null);
     const toggleRef = useRef<HTMLButtonElement>(null);
     const mobileOpener = useRef<HTMLButtonElement | null>(null);
     const openMobileMenu = (event: React.MouseEvent<HTMLButtonElement>) => {
