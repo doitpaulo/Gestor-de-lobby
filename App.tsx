@@ -6698,13 +6698,91 @@ const QaMeetingDialog = ({ task, devs, close }: { task: Task; devs: Developer[];
     );
 };
 
-const ProjectFlowView = ({ offerQa, tasks, setTasks, devs, onEditTask, user, workflowConfig, setWorkflowConfig, sprints, setSprints, syncTaskWithSprints, showToast }: any) => {
+const ProjectFlowView = ({ offerQa, tasks, setTasks, devs, onEditTask, user, workflowConfig: savedPhases, setWorkflowConfig, sprints, setSprints, syncTaskWithSprints, showToast }: any) => {
     const [projectParams] = useSearchParams();
     const projectId = projectParams.get('project');
     useEffect(() => {
         setFilters(prev => ({ ...prev, search: projectId || '' }));
     }, [projectId]);
     const [isConfigOpen, setIsConfigOpen] = useState(false);
+    const [order, setOrder] = useState<string[] | null>(null);
+    const [savingOrder, setSavingOrder] = useState(false);
+    const [dropTarget, setDropTarget] = useState<string | null>(null);
+    const draggedPhase = useRef<string | null>(null);
+    const orderBase = useRef('');
+    const phaseIds = (savedPhases as WorkflowPhase[]).map(p => p.id);
+    const signature = JSON.stringify(phaseIds);
+    const conflict = order !== null && orderBase.current !== signature && !savingOrder;
+    const phaseMap = new Map<string,WorkflowPhase>((savedPhases as WorkflowPhase[]).map(p => [p.id, p]));
+    const workflowConfig: WorkflowPhase[] = order && !conflict ? order.map(id => phaseMap.get(id)!) : savedPhases;
+    const dirty = order !== null && JSON.stringify(order) !== signature;
+
+    const movePhase = (source: string, target: string) => {
+        if (savingOrder || conflict || source === target) return;
+        const next = [...(order || phaseIds)];
+        const from = next.indexOf(source);
+        const to = next.indexOf(target);
+        if (from < 0 || to < 0) return;
+        if (!order) orderBase.current = signature;
+        next.splice(from, 1);
+        next.splice(to, 0, source);
+        setOrder(next);
+    };
+    const saveOrder = async () => {
+        if (savingOrder || conflict || !dirty || phaseMap.size !== phaseIds.length) return;
+        setSavingOrder(true);
+        try {
+            const ok = await StorageService.saveWorkflowConfig(workflowConfig, user?.workspaceOwnerUid || user?.id);
+            if (!ok) throw new Error('Ordem inválida');
+            setWorkflowConfig(workflowConfig);
+            setOrder(null);
+            showToast?.('success', 'Ordem das fases salva.');
+        } catch {
+            showToast?.('error', 'Não foi possível salvar a ordem. Tente novamente.');
+        } finally {
+            setSavingOrder(false);
+        }
+    };
+    const phaseHeader = (phase: WorkflowPhase, index: number) => {
+        const control = (delta: number) => {
+            const destination = workflowConfig[index + delta];
+            const label = 'Mover ' + phase.name + (delta < 0 ? ' para a esquerda' : ' para a direita');
+            return <button type="button" aria-label={label} title={label}
+                disabled={!destination || savingOrder || conflict}
+                className="rounded border border-slate-600 px-3 py-1 text-base text-indigo-200 hover:bg-indigo-600 disabled:opacity-25"
+                onClick={() => destination && movePhase(phase.id, destination.id)}>{delta < 0 ? '←' : '→'}</button>;
+        };
+        return <th key={phase.id} scope="col"
+            className={'pb-2 px-2 text-center min-w-[140px] ' + (dropTarget === phase.id ? 'bg-indigo-800/60 text-white' : '')}
+            onDragOver={e => {
+                if (!draggedPhase.current || savingOrder || conflict) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                setDropTarget(phase.id);
+            }}
+            onDrop={e => {
+                if (!draggedPhase.current) return;
+                e.preventDefault();
+                movePhase(draggedPhase.current, phase.id);
+                draggedPhase.current = null;
+                setDropTarget(null);
+            }}>
+            <div draggable={!savingOrder && !conflict && workflowConfig.length > 1}
+                title="Arraste para a posição de outra fase"
+                className="cursor-grab select-none py-1 hover:text-indigo-200 active:cursor-grabbing"
+                onDragStart={e => {
+                    draggedPhase.current = phase.id;
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', phase.name);
+                }}
+                onDragEnd={() => { draggedPhase.current = null; setDropTarget(null); }}>
+                <span aria-hidden="true" className="mr-1 text-indigo-400">⠿</span>{phase.name}
+            </div>
+            {order && <div className="flex items-center justify-center gap-2 mt-1">
+                {control(-1)}<span>{index+1}</span>{control(1)}
+            </div>}
+        </th>;
+    };
     const [filters, setFilters] = useState<{search: string, type: string[], priority: string[], status: string[], assignee: string[]}>({ search: '', type: [], priority: [], status: [], assignee: [] });
     const filteredTasks = useMemo(() => { return tasks.filter((t:Task) => { const isProjectType = t.type === 'Melhoria' || t.type === 'Nova Automação'; if (!isProjectType) return false; const matchesSearch = t.id.toLowerCase() === filters.search.toLowerCase() || t.summary.toLowerCase().includes(filters.search.toLowerCase()) || t.id.toLowerCase().includes(filters.search.toLowerCase()) || (t.requester && t.requester.toLowerCase().includes(filters.search.toLowerCase())); const matchesType = filters.type.length === 0 || filters.type.includes(t.type); const matchesPriority = filters.priority.length === 0 || filters.priority.includes(t.priority); const matchesStatus = filters.status.length === 0 || filters.status.includes(t.status); let matchesAssignee = true; if (filters.assignee.length > 0) { const hasUnassigned = filters.assignee.includes('Não Atribuído'); if (hasUnassigned) { matchesAssignee = !t.assignee || filters.assignee.includes(t.assignee); } else { matchesAssignee = !!t.assignee && filters.assignee.includes(t.assignee); } } return matchesSearch && matchesType && matchesPriority && matchesStatus && matchesAssignee; }); }, [tasks, filters]);
     
@@ -6712,7 +6790,7 @@ const ProjectFlowView = ({ offerQa, tasks, setTasks, devs, onEditTask, user, wor
         let updatedTask: Task | null = null;
         const updated = tasks.map((t:Task) => { 
             if (t.id === taskId) { 
-                const currentData = t.projectData || { currentPhaseId: '1', phaseStatus: 'Não Iniciado', completedActivities: [] }; 
+                const currentData = t.projectData || { currentPhaseId: workflowConfig[0]?.id || '1', phaseStatus: 'Não Iniciado', completedActivities: [] }; 
                 updatedTask = { ...t, projectData: { ...currentData, currentPhaseId: phaseId, phaseStatus: status } }; 
                 const entry: HistoryEntry = { id: Math.random().toString(36).substr(2, 9), date: new Date().toISOString(), user: user.name, action: `Atualizou status da fase para ${status}` }; 
                 updatedTask.history = [...normalizeTaskHistory(updatedTask.history), entry]; 
@@ -6744,7 +6822,7 @@ const ProjectFlowView = ({ offerQa, tasks, setTasks, devs, onEditTask, user, wor
         let updatedTask: Task | null = null;
         const updated = tasks.map((t:Task) => { 
             if (t.id === taskId) { 
-                const currentPhaseId = t.projectData?.currentPhaseId || '1'; 
+                const currentPhaseId = t.projectData?.currentPhaseId || workflowConfig[0]?.id || '1'; 
                 let currentIndex = workflowConfig.findIndex((w:any) => w.id === currentPhaseId); 
                 if (currentIndex === -1) currentIndex = 0; 
                 const newIndex = currentIndex + direction; 
@@ -6821,8 +6899,25 @@ const ProjectFlowView = ({ offerQa, tasks, setTasks, devs, onEditTask, user, wor
     
     const getProgress = (task: Task) => calculateTaskProgress(task, workflowConfig);
     
-    const handleExportExcel = () => { const exportData = filteredTasks.map((t:Task) => { const row: any = { 'ID': t.id, 'Projeto': t.summary, 'Tipo': t.type, 'Desenvolvedor': t.assignee || 'Não Atribuído', 'Status Global': t.status }; const progress = getProgress(t); let currentTaskPhaseIndex = workflowConfig.findIndex((w:any) => w.id === (t.projectData?.currentPhaseId || '1')); if (currentTaskPhaseIndex === -1) currentTaskPhaseIndex = 0; workflowConfig.forEach((phase:any, idx:number) => { const isActive = (t.projectData?.currentPhaseId || '1') === phase.id; const isPast = idx < currentTaskPhaseIndex; const isDone = progress === 100; let val = ''; if (isActive) val = t.projectData?.phaseStatus || 'Não Iniciado'; else if (isPast || isDone) val = 'Concluído'; else val = 'Não Iniciado'; row[phase.name] = val; }); row['% Conclusão'] = `${progress}%`; return row; }); const ws = XLSX.utils.json_to_sheet(exportData); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Fluxo de Projetos"); XLSX.writeFile(wb, "Nexus_FluxoProjetos.xlsx"); };
-    return (<div className="h-full flex flex-col space-y-4"><div className="flex justify-between items-center bg-slate-800 p-4 rounded-xl border border-slate-700"><div><h2 className="text-xl font-bold text-white">Fluxo de Projetos</h2><p className="text-sm text-slate-400">Acompanhamento detalhado das fases de Melhorias e Automações</p></div><div className="flex gap-2"><Button onClick={handleExportExcel} variant="success"><IconDownload className="w-4 h-4" /> Excel</Button><Button variant="secondary" onClick={() => setIsConfigOpen(true)}><IconPlus className="w-4 h-4" /> Configurar Fases</Button></div></div><FilterBar filters={filters} setFilters={setFilters} devs={devs} /><div className="flex-1 overflow-auto bg-slate-900/50 rounded-xl border border-slate-700 p-4 custom-scrollbar"><table className="w-full text-left text-sm border-separate border-spacing-y-2"><thead><tr className="text-slate-400 font-medium text-xs uppercase tracking-wider"><th className="pb-2 pl-2">Projeto</th>{workflowConfig.map((phase:any) => <th key={phase.id} className="pb-2 px-2 text-center min-w-[140px]">{phase.name}</th>)}<th className="pb-2 text-center">% Conclusão</th></tr></thead><tbody>{filteredTasks.map((task:Task) => { let currentPhaseIndex = workflowConfig.findIndex((w:any) => w.id === (task.projectData?.currentPhaseId || '1')); if (currentPhaseIndex === -1) currentPhaseIndex = 0; const progress = getProgress(task); const isGlobalDone = isCompletedStatus(task.status); return (<tr key={task.id} className="bg-slate-800 hover:bg-slate-700/50 transition-colors group"><td className="p-3 rounded-l-lg border-l-4 border-l-indigo-500 cursor-pointer" onClick={() => onEditTask(task)}><div className="flex flex-col gap-1"><div className="flex items-center gap-2"><span className="font-mono text-xs text-slate-500">{task.id}</span><Badge type={task.type} /></div><span className="font-medium text-white truncate max-w-[200px]" title={task.summary}>{task.summary}</span><span className="text-xs text-slate-400">{task.assignee || 'Sem Dev'}</span></div></td>{workflowConfig.map((phase:any, idx:number) => { const isCurrentPhase = (task.projectData?.currentPhaseId || '1') === phase.id || (task.projectData?.currentPhaseId === undefined && idx === 0); const isActive = isCurrentPhase && !isGlobalDone; const isPast = idx < currentPhaseIndex || isGlobalDone; const phaseStatus = isActive ? (task.projectData?.phaseStatus || 'Não Iniciado') : isPast ? 'Concluído' : 'Não iniciado'; let bgClass = "bg-slate-900/50 border-slate-700"; let textClass = "text-slate-500"; if (isPast) { bgClass = "bg-emerald-900/20 border-emerald-500/30"; textClass = "text-emerald-500"; } else if (isActive) { bgClass = "bg-indigo-900/20 border-indigo-500/50 shadow-[0_0_10px_rgba(99,102,241,0.2)]"; textClass = "text-indigo-400 font-bold"; } let statusColor = "text-slate-400"; const statusLower = phaseStatus.toLowerCase(); if (statusLower.includes('concluído') || statusLower.includes('concluido')) statusColor = "text-emerald-400"; else if (statusLower.includes('andamento') || statusLower.includes('progresso')) statusColor = "text-indigo-400"; else if (statusLower.includes('cancelado')) statusColor = "text-rose-400"; else if (statusLower.includes('despriorizado')) statusColor = "text-rose-400 font-bold"; else if (statusLower.includes('aguardando')) statusColor = "text-orange-400 font-bold"; else if (statusLower.includes('validar')) statusColor = "text-blue-400"; else if (statusLower.includes('elaborar') || statusLower.includes('executar')) statusColor = "text-yellow-400"; else if (statusLower.includes('backlog')) statusColor = "text-purple-400"; return (<td key={phase.id} className={`p-2 border-y first:border-l last:border-r border-slate-700/50 text-center relative`}><div className={`w-full h-full p-2 rounded flex flex-col items-center justify-center border ${bgClass} min-h-[90px]`}><span className={`text-[10px] uppercase mb-1 leading-tight ${statusColor}`}>{phaseStatus}</span>{isActive && (<><select className="bg-slate-900 text-xs border border-slate-600 rounded px-1 py-0.5 max-w-[130px] outline-none mb-2" value={phaseStatus} onChange={(e) => handlePhaseUpdate(task.id, phase.id, e.target.value)} onClick={(e) => e.stopPropagation()}>{phase.statuses.map((s:string) => <option key={s} value={s}>{s}</option>)}</select><div className="flex gap-2"><button onClick={(e) => { e.stopPropagation(); handleChangePhase(task.id, -1); }} disabled={currentPhaseIndex === 0} className="w-5 h-5 flex items-center justify-center rounded bg-slate-700 hover:bg-slate-600 disabled:opacity-30 disabled:cursor-not-allowed text-xs" title="Fase Anterior">&lt;</button><button onClick={(e) => { e.stopPropagation(); handleChangePhase(task.id, 1); }} disabled={currentPhaseIndex === workflowConfig.length - 1} className="w-5 h-5 flex items-center justify-center rounded bg-indigo-600 hover:bg-indigo-500 disabled:opacity-30 disabled:cursor-not-allowed text-xs text-white" title="Próxima Fase">&gt;</button></div></>)}{isPast && <IconCheck className="w-4 h-4 text-emerald-500 mt-1" />}</div></td>) })}<td className="p-3 rounded-r-lg text-center"><div className="flex items-center justify-center gap-2"><div className="w-10 h-1 bg-slate-700 rounded-full overflow-hidden"><div className="h-full bg-emerald-500" style={{ width: `${progress}%` }}></div></div><span className="text-xs font-bold text-slate-300">{progress}%</span></div></td></tr>) })}</tbody></table>{filteredTasks.length === 0 && <div className="p-10 text-center text-slate-500">Nenhum projeto encontrado com os filtros atuais.</div>}</div>{isConfigOpen && <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-50"><WorkflowEditor currentConfig={workflowConfig} onSave={handleAddPhase} onUpdate={handleUpdatePhase} onDelete={handleDeletePhase} onClose={() => setIsConfigOpen(false)} /></div>}</div>); };
+    const handleExportExcel = () => { const exportData = filteredTasks.map((t:Task) => { const row: any = { 'ID': t.id, 'Projeto': t.summary, 'Tipo': t.type, 'Desenvolvedor': t.assignee || 'Não Atribuído', 'Status Global': t.status }; const progress = getProgress(t); let currentTaskPhaseIndex = workflowConfig.findIndex((w:any) => w.id === (t.projectData?.currentPhaseId || workflowConfig[0]?.id || '1')); if (currentTaskPhaseIndex === -1) currentTaskPhaseIndex = 0; workflowConfig.forEach((phase:any, idx:number) => { const isActive = (t.projectData?.currentPhaseId || workflowConfig[0]?.id || '1') === phase.id; const isPast = idx < currentTaskPhaseIndex; const isDone = progress === 100; let val = ''; if (isActive) val = t.projectData?.phaseStatus || 'Não Iniciado'; else if (isPast || isDone) val = 'Concluído'; else val = 'Não Iniciado'; row[phase.name] = val; }); row['% Conclusão'] = `${progress}%`; return row; }); const ws = XLSX.utils.json_to_sheet(exportData); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Fluxo de Projetos"); XLSX.writeFile(wb, "Nexus_FluxoProjetos.xlsx"); };
+    return (<div className="h-full flex flex-col space-y-4"><div className="flex flex-wrap gap-3 justify-between items-center bg-slate-800 p-4 rounded-xl border border-slate-700"><div><h2 className="text-xl font-bold text-white">Fluxo de Projetos</h2><p className="text-sm text-slate-400">Acompanhamento detalhado das fases de Melhorias e Automações</p></div><div className="flex flex-wrap gap-2">
+            {order ? <>
+                <Button variant="secondary" disabled={savingOrder} onClick={() => setOrder(null)}>Cancelar</Button>
+                <Button disabled={!dirty || savingOrder || conflict} onClick={saveOrder}>{savingOrder ? 'Salvando…' : 'Salvar ordem'}</Button>
+            </> : <>
+                <Button onClick={handleExportExcel} variant="success"><IconDownload className="w-4 h-4" /> Excel</Button>
+                <Button variant="secondary" disabled={workflowConfig.length < 2} onClick={() => {
+                    orderBase.current = signature;
+                    setOrder(phaseIds);
+                }}>↔ Mover fases</Button>
+                <Button variant="secondary" onClick={() => setIsConfigOpen(true)}><IconPlus className="w-4 h-4" /> Configurar Fases</Button>
+            </>}
+        </div></div>
+        {order && <div role="status" className="rounded-xl border border-indigo-500/40 bg-indigo-950/50 px-4 py-3 text-sm text-indigo-100">
+            {conflict ? 'As fases mudaram durante a edição. Clique em Cancelar e reordene a lista atual.' :
+             'Prévia da ordem. Arraste os títulos ou use as setas. Ao salvar, a sequência muda para todos e o percentual é recalculado. Cada projeto mantém sua fase atual.'}
+        </div>}
+        <FilterBar filters={filters} setFilters={setFilters} devs={devs} /><div className="flex-1 overflow-auto bg-slate-900/50 rounded-xl border border-slate-700 p-4 custom-scrollbar"><table className="w-full text-left text-sm border-separate border-spacing-y-2"><thead><tr className="text-slate-400 font-medium text-xs uppercase tracking-wider"><th className="pb-2 pl-2">Projeto</th>{workflowConfig.map(phaseHeader)}<th className="pb-2 text-center">% Conclusão</th></tr></thead><tbody>{filteredTasks.map((task:Task) => { let currentPhaseIndex = workflowConfig.findIndex((w:any) => w.id === (task.projectData?.currentPhaseId || workflowConfig[0]?.id || '1')); if (currentPhaseIndex === -1) currentPhaseIndex = 0; const progress = getProgress(task); const isGlobalDone = isCompletedStatus(task.status); return (<tr key={task.id} className="bg-slate-800 hover:bg-slate-700/50 transition-colors group"><td className="p-3 rounded-l-lg border-l-4 border-l-indigo-500 cursor-pointer" onClick={() => !order && onEditTask(task)}><div className="flex flex-col gap-1"><div className="flex items-center gap-2"><span className="font-mono text-xs text-slate-500">{task.id}</span><Badge type={task.type} /></div><span className="font-medium text-white truncate max-w-[200px]" title={task.summary}>{task.summary}</span><span className="text-xs text-slate-400">{task.assignee || 'Sem Dev'}</span></div></td>{workflowConfig.map((phase:any, idx:number) => { const isCurrentPhase = idx === currentPhaseIndex; const isActive = isCurrentPhase && !isGlobalDone; const isPast = idx < currentPhaseIndex || isGlobalDone; const phaseStatus = isActive ? (task.projectData?.phaseStatus || 'Não Iniciado') : isPast ? 'Concluído' : 'Não iniciado'; let bgClass = "bg-slate-900/50 border-slate-700"; let textClass = "text-slate-500"; if (isPast) { bgClass = "bg-emerald-900/20 border-emerald-500/30"; textClass = "text-emerald-500"; } else if (isActive) { bgClass = "bg-indigo-900/20 border-indigo-500/50 shadow-[0_0_10px_rgba(99,102,241,0.2)]"; textClass = "text-indigo-400 font-bold"; } let statusColor = "text-slate-400"; const statusLower = phaseStatus.toLowerCase(); if (statusLower.includes('concluído') || statusLower.includes('concluido')) statusColor = "text-emerald-400"; else if (statusLower.includes('andamento') || statusLower.includes('progresso')) statusColor = "text-indigo-400"; else if (statusLower.includes('cancelado')) statusColor = "text-rose-400"; else if (statusLower.includes('despriorizado')) statusColor = "text-rose-400 font-bold"; else if (statusLower.includes('aguardando')) statusColor = "text-orange-400 font-bold"; else if (statusLower.includes('validar')) statusColor = "text-blue-400"; else if (statusLower.includes('elaborar') || statusLower.includes('executar')) statusColor = "text-yellow-400"; else if (statusLower.includes('backlog')) statusColor = "text-purple-400"; return (<td key={phase.id} className={`p-2 border-y first:border-l last:border-r border-slate-700/50 text-center relative`}><div className={`w-full h-full p-2 rounded flex flex-col items-center justify-center border ${bgClass} min-h-[90px]`}><span className={`text-[10px] uppercase mb-1 leading-tight ${statusColor}`}>{phaseStatus}</span>{isActive && !order && (<><select className="bg-slate-900 text-xs border border-slate-600 rounded px-1 py-0.5 max-w-[130px] outline-none mb-2" value={phaseStatus} onChange={(e) => handlePhaseUpdate(task.id, phase.id, e.target.value)} onClick={(e) => e.stopPropagation()}>{phase.statuses.map((s:string) => <option key={s} value={s}>{s}</option>)}</select><div className="flex gap-2"><button onClick={(e) => { e.stopPropagation(); handleChangePhase(task.id, -1); }} disabled={currentPhaseIndex === 0} className="w-5 h-5 flex items-center justify-center rounded bg-slate-700 hover:bg-slate-600 disabled:opacity-30 disabled:cursor-not-allowed text-xs" title="Fase Anterior">&lt;</button><button onClick={(e) => { e.stopPropagation(); handleChangePhase(task.id, 1); }} disabled={currentPhaseIndex === workflowConfig.length - 1} className="w-5 h-5 flex items-center justify-center rounded bg-indigo-600 hover:bg-indigo-500 disabled:opacity-30 disabled:cursor-not-allowed text-xs text-white" title="Próxima Fase">&gt;</button></div></>)}{isPast && <IconCheck className="w-4 h-4 text-emerald-500 mt-1" />}</div></td>) })}<td className="p-3 rounded-r-lg text-center"><div className="flex items-center justify-center gap-2"><div className="w-10 h-1 bg-slate-700 rounded-full overflow-hidden"><div className="h-full bg-emerald-500" style={{ width: `${progress}%` }}></div></div><span className="text-xs font-bold text-slate-300">{progress}%</span></div></td></tr>) })}</tbody></table>{filteredTasks.length === 0 && <div className="p-10 text-center text-slate-500">Nenhum projeto encontrado com os filtros atuais.</div>}</div>{isConfigOpen && <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-50"><WorkflowEditor currentConfig={workflowConfig} onSave={handleAddPhase} onUpdate={handleUpdatePhase} onDelete={handleDeletePhase} onClose={() => setIsConfigOpen(false)} /></div>}</div>); };
 
 const WorkflowEditor = ({ currentConfig, onSave, onUpdate, onDelete, onClose }: any) => {
     const [editingId, setEditingId] = useState<string | null>(null);
@@ -9718,7 +9813,7 @@ const StoryPicker = ({ kind, value, choose }: { kind: string; value: string; cho
 };
 
 const TaskModal = ({ onScheduleQa, task, developers, allTasks, onClose, onSave, onDelete, workflowConfig, onOpenManageDevs, canEdit = true, canDelete = true }: any) => {
-    const [formData, setFormData] = useState<Task>(task ? { ...task, status: normalizeStatus(task.status) } : { id: '', type: 'Incidente', summary: '', description: '', requester: '', priority: '3 - Moderada', status: 'Novo', assignee: null, estimatedTime: '', actualTime: '', startDate: '', endDate: '', projectPath: '', automationName: '', managementArea: '', fteValue: undefined, blocker: '', projectData: { currentPhaseId: '1', phaseStatus: 'Não Iniciado', completedActivities: [] } });
+    const [formData, setFormData] = useState<Task>(task ? { ...task, status: normalizeStatus(task.status) } : { id: '', type: 'Incidente', summary: '', description: '', requester: '', priority: '3 - Moderada', status: 'Novo', assignee: null, estimatedTime: '', actualTime: '', startDate: '', endDate: '', projectPath: '', automationName: '', managementArea: '', fteValue: undefined, blocker: '', projectData: { currentPhaseId: workflowConfig[0]?.id || '1', phaseStatus: 'Não Iniciado', completedActivities: [] } });
     const [isSyncing, setIsSyncing] = useState(false);
     const [syncLog, setSyncLog] = useState<string[]>([]);
     const [syncError, setSyncError] = useState<string | null>(null);
@@ -9876,7 +9971,7 @@ const TaskModal = ({ onScheduleQa, task, developers, allTasks, onClose, onSave, 
     const [planningDriver, setPlanningDriver] = useState<PlanningDriver | undefined>(undefined);
     const [planningNotice, setPlanningNotice] = useState<{ type: 'info' | 'warning'; message: string } | null>(null);
 
-    useEffect(() => { if (!formData.projectData) setFormData(prev => ({ ...prev, projectData: { currentPhaseId: '1', phaseStatus: 'Não Iniciado', completedActivities: [] } })); }, []);
+    useEffect(() => { if (!formData.projectData) setFormData(prev => ({ ...prev, projectData: { currentPhaseId: workflowConfig[0]?.id || '1', phaseStatus: 'Não Iniciado', completedActivities: [] } })); }, []);
 
     const handlePlanningFieldChange = (field: 'startDate' | 'endDate' | 'estimatedTime' | 'actualTime', value: string) => {
         const outcome = applyPlanningFieldChange(
@@ -10080,7 +10175,7 @@ const TaskModal = ({ onScheduleQa, task, developers, allTasks, onClose, onSave, 
             estimatedHours: 0,
             actualHours: 0,
             status: 'Pendente',
-            phase: formData.projectData?.currentPhaseId || '1'
+            phase: formData.projectData?.currentPhaseId || workflowConfig[0]?.id || '1'
         };
         setFormData(prev => ({ ...prev, subTasks: [...(prev.subTasks || []), newSubTask] }));
     };
@@ -11596,7 +11691,7 @@ export default function App() {
     }
 
     // 3. Fallback automated sprint alignment by phase/date for tasks without explicit sprintId
-    const phaseId = task.projectData?.currentPhaseId || '1';
+    const phaseId = task.projectData?.currentPhaseId || workflowConfig[0]?.id || '1';
     const phaseStatus = task.projectData?.phaseStatus || 'Não iniciado';
     
     const currentPhaseIndex = workflowConfig.findIndex(w => w.id === phaseId);
@@ -12481,7 +12576,7 @@ export default function App() {
       message: `Desenvolvedor "${devName}" excluído com sucesso da equipe.` 
     };
   };
-  const handleCreateTask = () => setEditingTask({ id: '', type: 'Incidente', summary: '', description: '', priority: '3 - Moderada', status: 'Novo', assignee: null, estimatedTime: '', actualTime: '', startDate: '', endDate: '', projectPath: '', automationName: '', managementArea: '', fteValue: undefined, createdAt: '', requester: user?.name || 'Manual', projectData: { currentPhaseId: '1', phaseStatus: 'Não Iniciado', completedActivities: [] }, blocker: '', hasCost: false, dispatchCount: undefined, costValue: undefined });
+  const handleCreateTask = () => setEditingTask({ id: '', type: 'Incidente', summary: '', description: '', priority: '3 - Moderada', status: 'Novo', assignee: null, estimatedTime: '', actualTime: '', startDate: '', endDate: '', projectPath: '', automationName: '', managementArea: '', fteValue: undefined, createdAt: '', requester: user?.name || 'Manual', projectData: { currentPhaseId: workflowConfig[0]?.id || '1', phaseStatus: 'Não Iniciado', completedActivities: [] }, blocker: '', hasCost: false, dispatchCount: undefined, costValue: undefined });
   const handleTaskUpdate = async (
     updatedTask: Task,
     prepareDevOps?: (draft: Task) => Promise<{ task: Task; skipSync: boolean } | null>
