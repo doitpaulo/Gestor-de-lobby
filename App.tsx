@@ -8883,8 +8883,50 @@ const UserProfile = ({ user, setUser, onResetData, onOpenAIAgentApi, tasks = [],
 const Layout = ({ children, user, onLogout, onGoogleLogin, headerContent, onCreateTask, onOpenUpload, onOpenManageDevs, onOpenNotifications, unreadNotificationsCount = 0, hasCriticalNotifications = false }: any) => {
   const navigate = useNavigate(); 
   const location = useLocation(); 
-  const [isCollapsed, setIsCollapsed] = useState(false);
+  const [isCollapsed, setIsCollapsed] = useState(true);
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
+    const sidebarRef = useRef<HTMLElement>(null);
+    const toggleRef = useRef<HTMLButtonElement>(null);
+    const mobileOpener = useRef<HTMLButtonElement | null>(null);
+    const openMobileMenu = (event: React.MouseEvent<HTMLButtonElement>) => {
+        mobileOpener.current = event.currentTarget;
+        setIsMobileDrawerOpen(true);
+    };
+
+    useEffect(() => {
+        const desktop = window.matchMedia('(min-width: 768px)');
+        const closeMenus = () => {
+            setIsCollapsed(true);
+            setIsMobileDrawerOpen(false);
+        };
+        desktop.addEventListener('change', closeMenus);
+        return () => desktop.removeEventListener('change', closeMenus);
+    }, []);
+
+    useEffect(() => {
+        if (isCollapsed && !isMobileDrawerOpen) return;
+        const outside = (event: Event) => {
+            if (event.target instanceof Node && !sidebarRef.current?.contains(event.target)) setIsCollapsed(true);
+        };
+        const escape = (event: KeyboardEvent) => {
+            if (event.key !== 'Escape' || event.defaultPrevented) return;
+            if (isMobileDrawerOpen) {
+                setIsMobileDrawerOpen(false);
+                mobileOpener.current?.focus();
+            } else {
+                setIsCollapsed(true);
+                toggleRef.current?.focus();
+            }
+        };
+        document.addEventListener('pointerdown', outside);
+        document.addEventListener('focusin', outside);
+        document.addEventListener('keydown', escape);
+        return () => {
+            document.removeEventListener('pointerdown', outside);
+            document.removeEventListener('focusin', outside);
+            document.removeEventListener('keydown', escape);
+        };
+    }, [isCollapsed, isMobileDrawerOpen]);
 
   if (location.pathname === '/powerbi-data') return <>{children}</>;
 
@@ -8928,7 +8970,8 @@ const Layout = ({ children, user, onLogout, onGoogleLogin, headerContent, onCrea
 
       {/* Mobile Drawer (Slide-Over from Left) */}
       <div 
-        className={`md:hidden fixed inset-y-0 left-0 w-72 max-w-[85vw] bg-slate-900 border-r border-slate-700/80 z-50 flex flex-col shadow-2xl transition-transform duration-300 ease-in-out ${
+                id="mobile-navigation" inert={!isMobileDrawerOpen} aria-hidden={!isMobileDrawerOpen}
+                className={`md:hidden fixed inset-y-0 left-0 w-72 max-w-[85vw] bg-slate-900 border-r border-slate-700/80 z-50 flex flex-col shadow-2xl transition-transform duration-200 ease-out motion-reduce:transition-none ${
           isMobileDrawerOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
@@ -9069,49 +9112,41 @@ const Layout = ({ children, user, onLogout, onGoogleLogin, headerContent, onCrea
       </div>
 
       {/* Desktop Sidebar (hidden on mobile) */}
-      <aside className={`hidden md:flex ${isCollapsed ? 'w-20' : 'w-64'} bg-dark-900/95 backdrop-blur-2xl border-r border-slate-800/80 flex-col h-full z-30 transition-all duration-300 ease-in-out relative shrink-0 select-none shadow-2xl shadow-black/40`}>
-        {/* Collapse toggle button */}
-        <button 
-          type="button"
-          onClick={() => setIsCollapsed(!isCollapsed)} 
-          className="absolute -right-3.5 top-5 w-7 h-7 rounded-full bg-dark-800 hover:bg-indigo-600 text-slate-300 hover:text-white border border-slate-700 hover:border-indigo-400 shadow-md shadow-black/40 flex items-center justify-center transition-all duration-200 z-50 cursor-pointer hover:scale-110 active:scale-95 group focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
-          title={isCollapsed ? 'Expandir barra lateral' : 'Recolher barra lateral'}
-          aria-label={isCollapsed ? 'Expandir menu lateral' : 'Recolher menu lateral'}
-        >
-          <IconChevronLeft 
-            strokeWidth={2.5} 
-            className={`w-3.5 h-3.5 transform transition-transform duration-300 ${isCollapsed ? 'rotate-180 translate-x-0.5' : '-translate-x-0.5'}`} 
-          />
-        </button>
-
-        {/* Brand header */}
-        <div className={`p-4 border-b border-slate-800/80 flex items-center gap-3 h-16 shrink-0 ${isCollapsed ? 'justify-center px-0' : ''}`}>
-          <div className="w-8 h-8 flex-shrink-0 bg-gradient-to-tr from-indigo-500 via-indigo-600 to-emerald-400 rounded-xl shadow-lg shadow-indigo-500/25 flex items-center justify-center font-black text-white text-base tracking-tight">
-            N
-          </div>
-          <div className={`overflow-hidden transition-all duration-300 ${isCollapsed ? 'w-0 opacity-0 hidden' : 'w-auto opacity-100'}`}>
-            <h1 className="text-lg font-bold tracking-tight text-white leading-none">Nexus</h1>
-            <span className="text-[10px] text-indigo-400/90 font-mono font-semibold tracking-wider uppercase">Project Cloud</span>
-          </div>
-        </div>
+            <div className="hidden md:block relative w-20 shrink-0 h-full z-40">
+            <aside ref={sidebarRef} aria-label="Menu lateral"
+                className={`absolute inset-y-0 left-0 flex flex-col overflow-hidden border-r border-slate-800 bg-dark-900 select-none transition-[width] duration-200 ease-out motion-reduce:transition-none ${isCollapsed ? 'w-20' : 'w-64 shadow-2xl shadow-black/50'}`}>
+                <button ref={toggleRef} type="button" aria-controls="desktop-navigation" aria-expanded={!isCollapsed}
+                    aria-label={isCollapsed ? 'Expandir menu lateral' : 'Recolher menu lateral'}
+                    title={isCollapsed ? 'Expandir menu lateral' : 'Recolher menu lateral'}
+                    onClick={() => setIsCollapsed(previous => !previous)}
+                    className="flex h-16 shrink-0 w-full items-center border-b border-slate-800 px-3 text-slate-300 hover:bg-slate-800/60 hover:text-white focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-400">
+                    <span className="ml-1 w-8 h-8 shrink-0 bg-gradient-to-tr from-indigo-500 via-indigo-600 to-emerald-400 rounded-xl shadow-lg shadow-indigo-500/25 flex items-center justify-center font-black text-white">N</span>
+                    <span className={`flex-1 min-w-0 overflow-hidden whitespace-nowrap text-left transition-opacity duration-150 motion-reduce:transition-none ${isCollapsed ? 'opacity-0' : 'opacity-100 delay-75'}`}>
+                        <span className="block pl-3 text-lg font-bold text-white leading-tight">Nexus</span>
+                        <span className="block pl-3 text-[10px] text-indigo-400 font-mono tracking-wider uppercase">Project Cloud</span>
+                    </span>
+                    <IconChevronLeft strokeWidth={2.5} className={`w-4 h-4 shrink-0 transition-transform duration-200 motion-reduce:transition-none ${isCollapsed ? 'rotate-180' : ''}`} />
+                </button>
 
         {/* Navigation items with min-h-0 and scrollbar */}
-        <nav className="flex-1 min-h-0 p-3 space-y-1 overflow-y-auto custom-scrollbar">
+        <nav id="desktop-navigation" aria-label="Navegação principal" className="flex-1 min-h-0 p-3 space-y-1 overflow-y-auto custom-scrollbar">
           {menuItems.map(item => {
             const isActive = location.pathname === item.path;
             return (
               <button 
                 key={item.path} 
-                onClick={() => navigate(item.path)} 
+                            aria-current={isActive ? 'page' : undefined}
+                            aria-label={item.label}
+                            onClick={() => { setIsCollapsed(true); navigate(item.path); }}
                 title={isCollapsed ? item.label : ''} 
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all duration-200 group text-sm cursor-pointer ${
+                className={`w-full flex items-center overflow-hidden py-2.5 rounded-xl transition-colors duration-150 group text-sm cursor-pointer ${
                   isActive 
                     ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/30 font-semibold' 
                     : 'text-slate-400 hover:bg-dark-800/70 hover:text-slate-100'
-                } ${isCollapsed ? 'justify-center px-0' : ''}`}
+                            }`}
               >
-                <span className="shrink-0">{item.icon}</span>
-                <span className={`transition-all duration-300 overflow-hidden truncate text-left ${isCollapsed ? 'w-0 opacity-0 hidden' : 'w-auto opacity-100'}`}>
+                <span className="shrink-0 w-[54px] flex justify-center">{item.icon}</span>
+                                <span className={`min-w-0 truncate text-left transition-opacity duration-150 motion-reduce:transition-none ${isCollapsed ? 'opacity-0' : 'opacity-100 delay-75'}`}>
                   {item.label}
                 </span>
               </button>
@@ -9121,9 +9156,9 @@ const Layout = ({ children, user, onLogout, onGoogleLogin, headerContent, onCrea
 
         {/* User profile & Logout */}
         <div className="p-3 border-t border-slate-800/80 bg-dark-950/90 shrink-0 space-y-2">
-          <div 
-            onClick={() => navigate('/profile')} 
-            className={`flex items-center gap-2.5 p-2 rounded-xl cursor-pointer hover:bg-dark-800/70 transition-colors border border-slate-800/60 hover:border-slate-700/80 group ${isCollapsed ? 'justify-center px-0' : ''}`}
+                    <button type="button" aria-label="Abrir meu perfil"
+                        onClick={() => { setIsCollapsed(true); navigate('/profile'); }}
+                        className="flex items-center w-full overflow-hidden px-2 py-2 text-left rounded-xl cursor-pointer hover:bg-dark-800/70 transition-colors border border-slate-800/60 hover:border-slate-700/80 group"
             title="Clique para abrir Meu Perfil e Configurações"
           >
             <div className="w-9 h-9 rounded-full bg-slate-800 border-2 border-indigo-500/60 flex items-center justify-center text-xs font-bold text-indigo-300 overflow-hidden shrink-0 shadow-sm group-hover:border-indigo-400 transition-colors">
@@ -9133,8 +9168,7 @@ const Layout = ({ children, user, onLogout, onGoogleLogin, headerContent, onCrea
                 (user?.name || 'U').substring(0, 2).toUpperCase()
               )}
             </div>
-            {!isCollapsed && (
-              <div className="overflow-hidden flex-1 min-w-0">
+                        <div className={`overflow-hidden flex-1 min-w-0 transition-opacity duration-150 motion-reduce:transition-none ${isCollapsed ? 'opacity-0' : 'opacity-100 delay-75 ml-2'}`}>
                 <p className="text-xs font-semibold text-white truncate group-hover:text-indigo-300 transition-colors">
                   {user?.name || 'Usuário'}
                 </p>
@@ -9142,8 +9176,7 @@ const Layout = ({ children, user, onLogout, onGoogleLogin, headerContent, onCrea
                   {user?.email || 'Sem email'}
                 </p>
               </div>
-            )}
-          </div>
+                    </button>
 
           <div className={`flex gap-1.5 ${isCollapsed ? 'flex-col items-center' : 'items-center'}`}>
             {isGuestOrLocal && onGoogleLogin && !isCollapsed && (
@@ -9176,7 +9209,8 @@ const Layout = ({ children, user, onLogout, onGoogleLogin, headerContent, onCrea
             </button>
           </div>
         </div>
-      </aside>
+            </aside>
+            </div>
 
       {/* Main Content Area */}
       <main className="flex-1 overflow-hidden relative flex flex-col">
@@ -9187,7 +9221,8 @@ const Layout = ({ children, user, onLogout, onGoogleLogin, headerContent, onCrea
             {/* Hamburger Button on Mobile */}
             <button
               type="button"
-              onClick={() => setIsMobileDrawerOpen(true)}
+                        onClick={openMobileMenu}
+                        aria-controls="mobile-navigation" aria-expanded={isMobileDrawerOpen}
               className="md:hidden p-2 -ml-1 text-slate-300 hover:text-white hover:bg-dark-800/80 rounded-xl transition-colors cursor-pointer"
               title="Abrir menu lateral"
             >
@@ -9341,7 +9376,8 @@ const Layout = ({ children, user, onLogout, onGoogleLogin, headerContent, onCrea
 
           <button
             type="button"
-            onClick={() => setIsMobileDrawerOpen(true)}
+                        onClick={openMobileMenu}
+                        aria-controls="mobile-navigation" aria-expanded={isMobileDrawerOpen}
             className="flex-1 flex flex-col items-center justify-center py-1 min-h-[44px] rounded-lg transition-colors cursor-pointer text-slate-400 hover:text-slate-200"
           >
             <IconMenu className="w-5 h-5" />
